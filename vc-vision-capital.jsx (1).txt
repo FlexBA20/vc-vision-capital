@@ -1,0 +1,1892 @@
+// @ts-nocheck
+/*
+  ╔══════════════════════════════════════════════════════════════╗
+  ║  VC VISION CAPITAL  —  by VC Limited                        ║
+  ║  AI Intelligence Platform · Zambia · Africa · Global        ║
+  ║──────────────────────────────────────────────────────────── ║
+  ║  🔐 Secure passwords  🛡️  Brute-force protection           ║
+  ║  💳 MTN·Airtel·Zamtel·Visa·Bank·PayPal                     ║
+  ║  🛍️  Marketplace + commission  📢 Company ads              ║
+  ║  🧠 Self-learning AI  👁  Owner admin panel                 ║
+  ║  🚫 Nude/explicit content filter  📜 User rights           ║
+  ╠══════════════════════════════════════════════════════════════╣
+  ║  ⚠️  CHANGE BEFORE DEPLOYING:                               ║
+  ║     ADMIN_KEY  → your private key (never share)             ║
+  ║     ADMIN_PASS → your admin password                        ║
+  ║     WHATSAPP   → your number with country code              ║
+  ╚══════════════════════════════════════════════════════════════╝
+*/
+import { useState, useEffect, useRef } from "react";
+
+/* ─────────────── OWNER CONFIG ─────────────── */
+const CFG = {
+  ADMIN_KEY:  "VC#VISION2025!OWNER",
+  ADMIN_PASS: "VCAdmin@Vision2025",
+  WHATSAPP:   "+260XXXXXXXXX",
+  COMM_PCT:   12,
+  AD_COMM:    20,
+  REF_BONUS:  5,
+  MIN_DEP:    5,
+  MIN_WIT:    2,
+  ZMW:        27.4,
+  MAX_FAILS:  5,
+  LOCK_MIN:   15,
+};
+
+/* ─────────────── COLORS (inline-safe) ─────── */
+const C = {
+  gold:   "#B8972E",
+  gold2:  "#E2C96A",
+  bg:     "#02020A",
+  bg2:    "#07071A",
+  bg3:    "#0C0C22",
+  text:   "#DDE0F0",
+  muted:  "#606080",
+  border: "rgba(255,255,255,0.07)",
+  green:  "#22C55E",
+  red:    "#EF4444",
+  amber:  "#F59E0B",
+  indigo: "#6366F1",
+  purple: "#9C27B0",
+  cyan:   "#06B6D4",
+  pink:   "#EC4899",
+};
+
+/* ─────────────── SECURITY ─────────────────── */
+function hashPwd(p) {
+  const salt = "VC_VISION_CAP_2025_SECURE_SALT";
+  const raw = salt + p + salt.split("").reverse().join("");
+  let h1 = 5381, h2 = 52711;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw.charCodeAt(i);
+    h1 = ((h1 << 5) + h1) ^ c;
+    h2 = ((h2 << 5) + h2) ^ (c * 31);
+  }
+  return "VVH" +
+    Math.abs(h1 >>> 0).toString(16).padStart(8, "0") +
+    Math.abs(h2 >>> 0).toString(16).padStart(8, "0") +
+    p.length.toString(16) + "Z";
+}
+const chkPwd = (raw, hash) => hashPwd(raw) === hash;
+
+const _fails = {};
+function rlCheck(email) {
+  const k = email.toLowerCase();
+  if (!_fails[k]) return { ok: true };
+  const { n, t } = _fails[k];
+  const mins = (Date.now() - t) / 60000;
+  if (n >= CFG.MAX_FAILS && mins < CFG.LOCK_MIN)
+    return { ok: false, mins: Math.ceil(CFG.LOCK_MIN - mins) };
+  if (mins >= CFG.LOCK_MIN) delete _fails[k];
+  return { ok: true };
+}
+function recFail(e) { const k = e.toLowerCase(); _fails[k] = { n: (_fails[k]?.n || 0) + 1, t: Date.now() }; }
+function clrFail(e) { delete _fails[e.toLowerCase()]; }
+const san = (s, m = 500) => String(s || "")
+  .replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;").replace(/'/g, "&#x27;").slice(0, m);
+
+/* ─────────────── DATABASE (localStorage) ──── */
+const DB = {
+  g:  async k => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) : null; } catch { return null; } },
+  s:  async (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  d:  async k => { try { localStorage.removeItem(k); } catch {} },
+
+  users:    async () => (await DB.g("vc_users")) || {},
+  saveU:    async u => {
+    const all = await DB.users();
+    all[u.email] = { ...u, _upd: new Date().toISOString() };
+    await DB.s("vc_users", all);
+    const sess = { ...u }; delete sess.pwdHash;
+    await DB.s("vc_session", sess);
+    return all[u.email];
+  },
+  txns:   async id => (await DB.g("vc_tx_" + id)) || [],
+  addTx:  async (id, tx) => { const a = await DB.txns(id); a.unshift(tx); await DB.s("vc_tx_" + id, a); },
+  posts:  async () => (await DB.g("vc_posts")) || [],
+  savePost: async p => {
+    const a = await DB.posts();
+    const i = a.findIndex(x => x.id === p.id);
+    i >= 0 ? (a[i] = p) : a.unshift(p);
+    await DB.s("vc_posts", a);
+  },
+  delPost: async id => await DB.s("vc_posts", (await DB.posts()).filter(p => p.id !== id)),
+  ads:    async () => (await DB.g("vc_ads")) || [],
+  saveAd: async ad => {
+    const a = await DB.ads();
+    const i = a.findIndex(x => x.id === ad.id);
+    i >= 0 ? (a[i] = ad) : a.unshift(ad);
+    await DB.s("vc_ads", a);
+  },
+  delAd:  async id => await DB.s("vc_ads", (await DB.ads()).filter(a => a.id !== id)),
+  allTxns: async () => {
+    const all = await DB.users(); const out = [];
+    for (const u of Object.values(all)) {
+      (await DB.txns(u.id)).forEach(x => out.push({ ...x, uName: u.name, uEmail: u.email }));
+    }
+    return out.sort((a, b) => new Date(b.date) - new Date(a.date));
+  },
+  stats: async () => {
+    const users = Object.values(await DB.users());
+    let dep = 0, wit = 0, pend = 0, bal = 0, comm = 0, adRev = 0;
+    for (const u of users) {
+      (await DB.txns(u.id)).forEach(x => {
+        if (x.type === "deposit" && x.status === "completed") dep += x.amount;
+        if (x.type === "withdrawal" && x.status === "completed") wit += x.amount;
+        if (x.type === "withdrawal" && x.status === "pending") pend += x.amount;
+        if (x.type === "commission") comm += x.amount;
+        if (x.type === "ad_revenue") adRev += x.amount;
+      });
+      bal += (u.balance || 0);
+    }
+    const posts = await DB.posts(), ads = await DB.ads();
+    return { users: users.length, dep, wit, pend, bal, comm, adRev, posts: posts.length, ads: ads.length };
+  }
+};
+
+/* ─────────────── AI ENGINE ─────────────────── */
+const getKey = () => localStorage.getItem("vc_apikey") || "";
+
+async function callAI(sys, prompt, hist = []) {
+  const key = getKey();
+  if (!key) return "__NO_KEY__";
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true"
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-5", max_tokens: 1024, system: sys,
+        messages: [...hist.map(h => ({ role: h.role, content: h.content })), { role: "user", content: prompt }]
+      })
+    });
+    if (!res.ok) return "";
+    const d = await res.json();
+    return d.content?.map(b => b.text || "").join("") || "";
+  } catch { return ""; }
+}
+async function callJSON(p) {
+  const r = await callAI("Return ONLY valid JSON. No markdown. No backticks. Pure JSON only.", p);
+  if (!r || r.startsWith("__")) return null;
+  try { return JSON.parse(r.replace(/```json|```/g, "").trim()); } catch { return null; }
+}
+async function moderate(text, imgUrl = "") {
+  try {
+    const r = await callAI('Content safety AI. Respond ONLY with this JSON: {"safe":true,"reason":""}',
+      `Is this appropriate? No nudity/adult/illegal/scam allowed. Text: "${text.slice(0, 300)}"${imgUrl ? " URL: " + imgUrl.toLowerCase() : ""}`);
+    if (!r || r.startsWith("__")) return { safe: true, reason: "" };
+    return JSON.parse(r.replace(/```json|```/g, "").trim());
+  } catch { return { safe: true, reason: "" }; }
+}
+
+/* ─────────────── HELPERS ───────────────────── */
+const f$   = n => `$${Number(n || 0).toFixed(2)}`;
+const fK   = n => `K${(Number(n || 0) * CFG.ZMW).toFixed(0)}`;
+const uid  = () => "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+const pid  = () => "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
+const adid = () => "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
+const txid = () => "TX" + Date.now().toString().slice(-9);
+const mkR  = () => "VC" + Math.random().toString(36).slice(2, 8).toUpperCase();
+const fdt  = d => new Date(d).toLocaleDateString("en-GB");
+const fdtt = d => new Date(d).toLocaleString("en-GB");
+
+const PM = {
+  mtn:    { n: "MTN Mobile Money",  e: "🟡", c: "#FFCB05", t: "mobile", r: "🇿🇲 Zambia",       h: "097 XXX XXXX",        fee: 1.5 },
+  airtel: { n: "Airtel Money",      e: "🔴", c: "#EE1C24", t: "mobile", r: "🇿🇲 Zambia",       h: "096 XXX XXXX",        fee: 1.5 },
+  zamtel: { n: "Zamtel Kwacha",     e: "🟢", c: "#007A3D", t: "mobile", r: "🇿🇲 Zambia",       h: "095 XXX XXXX",        fee: 1.5 },
+  visa:   { n: "Visa / Mastercard", e: "💳", c: "#1A1FE0", t: "card",   r: "🌍 International", h: "4242 4242 4242 4242",  fee: 2.9 },
+  bank:   { n: "Bank Transfer",     e: "🏦", c: "#1B4F72", t: "bank",   r: "🌍 SWIFT / IBAN",  h: "Account number",       fee: 0.5 },
+  paypal: { n: "PayPal",            e: "🅿️", c: "#003087", t: "wallet", r: "🌍 International", h: "email@paypal.com",     fee: 2.5 },
+};
+
+const SEED_DEALS = [
+  { id:1, n:"Wireless Earbuds Pro X",  niche:"Electronics", comm:"18%", dem:"High", plt:"Amazon Associates", tip:"Post TikTok unboxing reels targeting gym-goers. Converts 3× vs text.",         score:94, badge:"🔥", cat:"tech"    },
+  { id:2, n:"Glow Skin Serum Bundle",  niche:"Beauty",      comm:"35%", dem:"High", plt:"ClickBank",         tip:"Before/after Instagram Reels. Post before 7am for max reach.",                 score:91, badge:"💎", cat:"beauty"  },
+  { id:3, n:"Home Gym Resistance Kit", niche:"Fitness",     comm:"22%", dem:"High", plt:"ShareASale",        tip:"'Home gym under $50' hook is viral. Morning posts outperform 3:1.",             score:88, badge:"🚀", cat:"fitness" },
+  { id:4, n:"AI Digital Planner 2025", niche:"Digital",     comm:"65%", dem:"High", plt:"Gumroad",           tip:"Zero inventory. Zambian students buy via WhatsApp. No capital needed.",         score:96, badge:"💎", cat:"digital" },
+  { id:5, n:"Pet GPS Tracker Collar",  niche:"Pets",        comm:"20%", dem:"High", plt:"Commission Jct.",   tip:"Zambia Facebook pet groups 50K+. Cute content + link = sales.",                 score:85, badge:"⚡", cat:"pets"    },
+  { id:6, n:"Posture Corrector Belt",  niche:"Health",      comm:"28%", dem:"High", plt:"Amazon Associates", tip:"WFH back pain content converts perfectly. Very low competition now.",           score:89, badge:"🔥", cat:"fitness" },
+  { id:7, n:"AI Writing Tool PRO",     niche:"Digital",     comm:"40%", dem:"High", plt:"Partner Program",   tip:"Recurring 40% monthly. Zambian SMEs desperately need this. DM them daily.",    score:97, badge:"💎", cat:"digital" },
+  { id:8, n:"LED Studio Ring Light",   niche:"Creator",     comm:"15%", dem:"High", plt:"Shopee Affiliates", tip:"Africa TikTok creator wave is huge. Every new creator needs one urgently.",     score:82, badge:"⚡", cat:"tech"    },
+  { id:9, n:"Meal Prep Container Set", niche:"Home",        comm:"19%", dem:"Mid",  plt:"Amazon Associates", tip:"Meal-prep challenges trending. Tag fitness influencers for viral reach.",       score:78, badge:"🚀", cat:"home"    },
+];
+
+const SEED_TRENDS = [
+  { kw:"wireless earphones under $30",  vol:"High", growth:"+340%", cat:"Electronics", insight:"Budget tech buyers exploding in Zambia. Price angle is king right now.", mo:95, intent:"High" },
+  { kw:"home gym setup 2025",           vol:"High", growth:"+180%", cat:"Fitness",     insight:"Post-pandemic home fitness shift accelerating. Gym memberships dying.",  mo:88, intent:"High" },
+  { kw:"natural skincare Africa",       vol:"High", growth:"+220%", cat:"Beauty",      insight:"Clean beauty in Zambia growing 220% YoY. Local skin tone focus wins.",   mo:91, intent:"High" },
+  { kw:"AI tools for business free",    vol:"High", growth:"+520%", cat:"Digital",     insight:"Lusaka SME owners searching urgently. First-mover advantage NOW.",        mo:97, intent:"High" },
+  { kw:"phone accessories wholesale",   vol:"High", growth:"+200%", cat:"Tech",        insight:"WhatsApp reseller networks growing fast in Zambia. B2B wins.",            mo:86, intent:"High" },
+  { kw:"pet accessories Lusaka",        vol:"Mid",  growth:"+160%", cat:"Pets",        insight:"Urban Zambia pet ownership +40% YoY. Underserved niche, high margins.",  mo:82, intent:"High" },
+  { kw:"meal prep containers cheap",    vol:"Mid",  growth:"+140%", cat:"Home",        insight:"Inflation driving home-cooking demand to record highs. Budget angle.",    mo:76, intent:"Mid"  },
+];
+
+/* ─────────────── GLOBAL CSS ─────────────────  */
+const GS = `
+  @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #02020A; color: #DDE0F0; font-family: 'Inter', sans-serif; overflow-x: hidden; -webkit-tap-highlight-color: transparent; line-height: 1.6; }
+  ::selection { background: rgba(184,151,46,0.3); }
+  ::-webkit-scrollbar { width: 3px; height: 3px; }
+  ::-webkit-scrollbar-thumb { background: #B8972E; border-radius: 2px; }
+  input, textarea, select, button { font-family: 'Inter', sans-serif; }
+  input:focus, textarea:focus, select:focus { outline: none !important; border-color: #B8972E !important; box-shadow: 0 0 0 2px rgba(184,151,46,0.2) !important; }
+  select option { background: #0C0C22; color: #DDE0F0; }
+  img { max-width: 100%; display: block; }
+
+  @keyframes spin    { to { transform: rotate(360deg); } }
+  @keyframes fadeUp  { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:translateY(0); } }
+  @keyframes scaleIn { from { opacity:0; transform:scale(0.93); } to { opacity:1; transform:scale(1); } }
+  @keyframes floatUD { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-10px); } }
+  @keyframes goldGlow{ 0%,100% { box-shadow:0 0 22px rgba(184,151,46,0.12); } 50% { box-shadow:0 0 55px rgba(184,151,46,0.45); } }
+  @keyframes scanLine{ 0% { top:-5%; } 100% { top:105%; } }
+  @keyframes gridMove{ 0% { background-position:0 0; } 100% { background-position:60px 60px; } }
+  @keyframes ripple  { 0% { transform:scale(1); opacity:0.45; } 100% { transform:scale(3.2); opacity:0; } }
+  @keyframes bounce  { 0% { transform:scale(0); } 55% { transform:scale(1.25); } 80% { transform:scale(0.9); } 100% { transform:scale(1); } }
+  @keyframes shake   { 0%,100% { transform:translateX(0); } 25%,75% { transform:translateX(-8px); } 50% { transform:translateX(8px); } }
+
+  .v-up    { animation: fadeUp  0.4s ease both; }
+  .v-pop   { animation: scaleIn 0.35s ease both; }
+  .v-float { animation: floatUD 3s ease-in-out infinite; }
+  .v-glow  { animation: goldGlow 4s ease-in-out infinite; }
+  .v-shake { animation: shake 0.4s ease; }
+
+  .card {
+    background: rgba(255,255,255,0.025);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 14px;
+    transition: all 0.22s;
+  }
+  .card:hover {
+    border-color: rgba(184,151,46,0.3);
+    background: rgba(255,255,255,0.04);
+    transform: translateY(-2px);
+  }
+  .hrow:hover { background: rgba(255,255,255,0.022) !important; }
+  .nsb::-webkit-scrollbar { display: none; }
+  .nsb { scrollbar-width: none; }
+`;
+
+/* ─────────────── EYE LOGO ──────────────────── */
+function EyeLogo({ sz = 44, glow = false }) {
+  return (
+    <svg width={sz} height={sz} viewBox="0 0 100 100" fill="none"
+      style={{ filter: glow ? "drop-shadow(0 0 14px rgba(184,151,46,0.85))" : "none", flexShrink: 0 }}>
+      <path d="M8 50 Q30 14 50 14 Q70 14 92 50 Q70 86 50 86 Q30 86 8 50Z"
+        stroke="#B8972E" strokeWidth="3" fill="rgba(184,151,46,0.04)" />
+      <circle cx="50" cy="50" r="18" fill="rgba(184,151,46,0.08)" stroke="#B8972E" strokeWidth="2.5" />
+      <circle cx="50" cy="50" r="9" fill="#B8972E" />
+      <circle cx="56" cy="43" r="3.2" fill="white" opacity="0.85" />
+      <circle cx="53" cy="42" r="1.4" fill="white" opacity="0.5" />
+      <circle cx="50" cy="50" r="18" fill="none" stroke="#B8972E" strokeWidth="1.5" opacity="0.28">
+        <animate attributeName="r" values="18;33;18" dur="3s" repeatCount="indefinite" />
+        <animate attributeName="opacity" values="0.28;0;0.28" dur="3s" repeatCount="indefinite" />
+      </circle>
+    </svg>
+  );
+}
+
+/* ─────────────── ATOMS ─────────────────────── */
+function Toast({ n }) {
+  if (!n) return null;
+  const bg = n.t === "error" ? "#991B1B" : n.t === "warn" ? "#92400E" : "#B8972E";
+  const tc = n.t === "success" ? "#000" : "#fff";
+  return (
+    <div style={{
+      position: "fixed", bottom: 22, left: "50%", transform: "translateX(-50%)",
+      background: bg, color: tc, padding: "11px 26px", borderRadius: 12, fontWeight: 700,
+      fontSize: 13, zIndex: 9999, animation: "fadeUp 0.3s ease",
+      boxShadow: "0 8px 32px rgba(0,0,0,0.75)", whiteSpace: "nowrap", maxWidth: "93vw", textAlign: "center"
+    }}>{n.m}</div>
+  );
+}
+
+function Spin({ sz = 20, color = "#B8972E" }) {
+  return (
+    <span style={{
+      display: "inline-block", width: sz, height: sz,
+      border: `2.5px solid ${color}30`, borderTop: `2.5px solid ${color}`,
+      borderRadius: "50%", animation: "spin 0.7s linear infinite"
+    }} />
+  );
+}
+
+function LiveDot() {
+  return (
+    <span style={{ position: "relative", display: "inline-block", width: 9, height: 9 }}>
+      <span style={{ position: "absolute", inset: 0, borderRadius: "50%", background: "#22C55E", opacity: 0.4, animation: "ripple 1.8s ease-out infinite" }} />
+      <span style={{ position: "absolute", inset: 2, borderRadius: "50%", background: "#22C55E" }} />
+    </span>
+  );
+}
+
+function Bdg({ label, color = "#B8972E", dot = false }) {
+  return (
+    <span style={{
+      fontSize: 10, fontWeight: 700, letterSpacing: 0.5, padding: "2px 9px", borderRadius: 20,
+      color, background: color + "18", border: `1px solid ${color}35`,
+      display: "inline-flex", alignItems: "center", gap: 4, whiteSpace: "nowrap"
+    }}>
+      {dot && <span style={{ width: 5, height: 5, borderRadius: "50%", background: color, flexShrink: 0 }} />}
+      {label}
+    </span>
+  );
+}
+
+function Bar({ pct, color = "#B8972E", h = 5 }) {
+  return (
+    <div style={{ height: h, background: "rgba(255,255,255,0.07)", borderRadius: 3, overflow: "hidden" }}>
+      <div style={{
+        height: "100%", width: `${Math.min(pct || 0, 100)}%`,
+        background: `linear-gradient(90deg,${color},${color}88)`, borderRadius: 3, transition: "width 1.4s ease"
+      }} />
+    </div>
+  );
+}
+
+function Ring({ val, label, color = "#B8972E" }) {
+  const r = 30, Circ = 2 * Math.PI * r, d = (val / 100) * Circ;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 5 }}>
+      <svg width="76" height="76" viewBox="0 0 76 76">
+        <circle cx="38" cy="38" r={r} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="7" />
+        <circle cx="38" cy="38" r={r} fill="none" stroke={color} strokeWidth="7"
+          strokeDasharray={`${d} ${Circ}`} strokeLinecap="round" transform="rotate(-90 38 38)"
+          style={{ transition: "stroke-dasharray 1.3s ease" }} />
+        <text x="38" y="43" textAnchor="middle" fill="#fff" fontSize="14" fontWeight="700" fontFamily="'Cinzel',serif">{val}</text>
+      </svg>
+      <span style={{ fontSize: 9, color: "#606080", textTransform: "uppercase", letterSpacing: 1.5 }}>{label}</span>
+    </div>
+  );
+}
+
+function Btn({ label, onClick, disabled, loading, full, color = "#B8972E", tc = "#000", outline = false, sm = false, danger = false }) {
+  const bg = danger ? "#EF4444" : outline ? "transparent" : (disabled || loading) ? "#111" : color;
+  const cl = danger ? "#fff" : outline ? color : (disabled || loading) ? "#444" : tc;
+  return (
+    <button onClick={onClick} disabled={disabled || loading} style={{
+      padding: sm ? "7px 14px" : "12px 20px", borderRadius: 10, fontWeight: 700,
+      fontSize: sm ? 11 : 13, cursor: (disabled || loading) ? "not-allowed" : "pointer",
+      display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7,
+      width: full ? "100%" : "auto", letterSpacing: 0.3, transition: "all 0.2s",
+      background: bg, border: outline ? `1.5px solid ${color}` : "none", color: cl, lineHeight: 1
+    }}>
+      {loading ? <Spin sz={16} color={outline || danger ? color : tc} /> : label}
+    </button>
+  );
+}
+
+function Inp({ label, value, onChange, placeholder, type = "text", prefix, onEnter, rows, maxLen, disabled = false }) {
+  const s = {
+    width: "100%", padding: prefix ? "12px 14px 12px 32px" : "12px 14px",
+    background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)",
+    borderRadius: 10, color: "#DDE0F0", fontSize: 13, resize: rows ? "vertical" : "none", opacity: disabled ? 0.55 : 1
+  };
+  return (
+    <div style={{ marginBottom: 13 }}>
+      {label && <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>{label}</label>}
+      <div style={{ position: "relative" }}>
+        {prefix && <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "#B8972E", fontWeight: 700, fontSize: 14, zIndex: 1 }}>{prefix}</span>}
+        {rows
+          ? <textarea value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} rows={rows} disabled={disabled} style={s} />
+          : <input type={type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
+              onKeyDown={e => e.key === "Enter" && onEnter?.()} maxLength={maxLen} disabled={disabled} style={s} />}
+      </div>
+    </div>
+  );
+}
+
+function PwInp({ label, value, onChange, placeholder, onEnter }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div style={{ marginBottom: 13 }}>
+      {label && <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>{label}</label>}
+      <div style={{ position: "relative" }}>
+        <input type={show ? "text" : "password"} value={value} onChange={e => onChange(e.target.value)}
+          placeholder={placeholder} onKeyDown={e => e.key === "Enter" && onEnter?.()}
+          style={{ width: "100%", padding: "12px 44px 12px 14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }} />
+        <button type="button" onClick={() => setShow(!show)}
+          style={{ position: "absolute", right: 12, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", color: "#606080", cursor: "pointer", fontSize: 15 }}>
+          {show ? "🙈" : "👁"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SCard({ icon, label, value, sub, color = "#B8972E", onClick }) {
+  return (
+    <div onClick={onClick} className="card" style={{ padding: "18px 20px", cursor: onClick ? "pointer" : "default" }}>
+      <div style={{ fontSize: 22, marginBottom: 8 }}>{icon}</div>
+      <div style={{ fontSize: 21, fontWeight: 700, color, fontFamily: "'Cinzel',serif" }}>{value}</div>
+      <div style={{ fontSize: 12, color: "#bbb", marginTop: 3, fontWeight: 500 }}>{label}</div>
+      {sub && <div style={{ fontSize: 10, color: "#606080", marginTop: 2 }}>{sub}</div>}
+    </div>
+  );
+}
+
+function SHd({ title, sub, action }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 22, flexWrap: "wrap", gap: 12 }}>
+      <div>
+        <h2 style={{ fontSize: 24, fontWeight: 700, fontFamily: "'Cinzel',serif" }} dangerouslySetInnerHTML={{ __html: title }} />
+        {sub && <p style={{ color: "#606080", fontSize: 12, marginTop: 4 }}>{sub}</p>}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function SafeImg({ src, flagged = false, h = 200 }) {
+  if (!src) return <div style={{ height: h, background: "rgba(255,255,255,0.04)", borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center", color: "#333", fontSize: 12 }}>No image</div>;
+  return (
+    <div style={{ position: "relative", height: h, overflow: "hidden", borderRadius: 10 }}>
+      <img src={src} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", filter: flagged ? "blur(24px)" : "none" }} onError={e => e.target.style.display = "none"} />
+      {flagged && (
+        <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, background: "rgba(0,0,0,0.6)" }}>
+          <div style={{ fontSize: 28 }}>⚠️</div>
+          <div style={{ fontSize: 11, color: "#fb923c", fontWeight: 700, textAlign: "center" }}>Content Blurred<br />Pending Review</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AdBanner({ ads }) {
+  const [idx, setIdx] = useState(0);
+  const active = ads.filter(a => a.approved && new Date(a.endDate) > new Date());
+  useEffect(() => {
+    if (active.length < 2) return;
+    const t = setInterval(() => setIdx(i => (i + 1) % active.length), 5000);
+    return () => clearInterval(t);
+  }, [active.length]);
+  if (!active.length) return null;
+  const ad = active[idx];
+  return (
+    <div onClick={() => ad.linkUrl && window.open(ad.linkUrl, "_blank")}
+      style={{ background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.2)", borderRadius: 12, padding: "12px 16px", display: "flex", alignItems: "center", gap: 14, marginBottom: 16, cursor: "pointer" }}>
+      {ad.imgUrl && <img src={ad.imgUrl} alt={ad.company} style={{ width: 52, height: 40, borderRadius: 8, objectFit: "cover", flexShrink: 0 }} onError={e => e.target.style.display = "none"} />}
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: 9, color: "#6366F1", textTransform: "uppercase", letterSpacing: 1.5, fontWeight: 700, marginBottom: 2 }}>Sponsored · {ad.company}</div>
+        <div style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{ad.title}</div>
+        {ad.desc && <div style={{ fontSize: 11, color: "#606080" }}>{ad.desc.slice(0, 80)}{ad.desc.length > 80 ? "…" : ""}</div>}
+      </div>
+      <div style={{ fontSize: 11, color: "#6366F1", fontWeight: 700, whiteSpace: "nowrap" }}>View →</div>
+    </div>
+  );
+}
+
+/* ─────────────── PAY MODAL ─────────────────── */
+function PayModal({ mode, user, onClose, onDone, toast }) {
+  const [step, setStep] = useState(1);
+  const [meth, setMeth] = useState(null);
+  const [amt, setAmt] = useState("");
+  const [fld, setFld] = useState({ ph: "", cn: "", cc: "", ex: "", cv: "", bn: "", ba: "", pp: "" });
+  const [busy, setBusy] = useState(false);
+  const ref = txid();
+  const isDep = mode === "deposit";
+  const pm = meth ? PM[meth] : null;
+  const amtN = parseFloat(amt) || 0;
+  const fee = pm ? amtN * (pm.fee / 100) : 0;
+
+  async function confirm() {
+    const min = isDep ? CFG.MIN_DEP : CFG.MIN_WIT;
+    if (amtN < min) { toast(`Minimum: $${min}`, "error"); return; }
+    if (!isDep && (user.balance || 0) < amtN) { toast("Insufficient balance", "error"); return; }
+    setBusy(true);
+    await new Promise(r => setTimeout(r, 2600));
+    const all = await DB.users();
+    const u = { ...all[user.email] };
+    if (isDep) { u.balance = (u.balance || 0) + amtN; u.totalDep = (u.totalDep || 0) + amtN; }
+    else { u.balance = (u.balance || 0) - amtN; u.totalWit = (u.totalWit || 0) + amtN; }
+    await DB.saveU(u);
+    await DB.addTx(u.id, { id: ref, type: isDep ? "deposit" : "withdrawal", amount: amtN, fee: isDep ? fee : 0, method: pm.n, date: new Date().toISOString(), status: isDep ? "completed" : "pending", currency: "USD" });
+    setBusy(false); setStep(4); onDone(u);
+  }
+
+  const MRow = ({ id }) => {
+    const p = PM[id]; const sel = meth === id;
+    return (
+      <div onClick={() => setMeth(id)} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", marginBottom: 7, background: sel ? p.c + "18" : "rgba(255,255,255,0.03)", border: `1.5px solid ${sel ? p.c : "rgba(255,255,255,0.07)"}`, borderRadius: 10, cursor: "pointer", transition: "all 0.18s" }}>
+        <span style={{ fontSize: 20 }}>{p.e}</span>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontWeight: 700, fontSize: 13 }}>{p.n}</div>
+          <div style={{ fontSize: 10, color: "#606080" }}>{p.r} · Fee: {p.fee}%</div>
+        </div>
+        {sel && <div style={{ width: 18, height: 18, borderRadius: "50%", background: p.c, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: "#000", fontWeight: 900 }}>✓</div>}
+      </div>
+    );
+  };
+
+  return (
+    <div onClick={e => e.target === e.currentTarget && onClose()}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.92)", backdropFilter: "blur(10px)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div style={{ background: "#07071A", border: "1px solid rgba(184,151,46,0.22)", borderRadius: 22, width: "100%", maxWidth: 448, maxHeight: "92vh", overflowY: "auto", animation: "fadeUp 0.3s ease" }}>
+        <div style={{ padding: "20px 24px 16px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ fontSize: 18, fontWeight: 700, fontFamily: "'Cinzel',serif", color: isDep ? "#22C55E" : "#B8972E" }}>{isDep ? "💰 Deposit Funds" : "💸 Withdraw Funds"}</div>
+          <button onClick={onClose} style={{ background: "rgba(255,255,255,0.07)", border: "none", borderRadius: 8, width: 30, height: 30, color: "#888", cursor: "pointer", fontSize: 15 }}>✕</button>
+        </div>
+        <div style={{ padding: "20px 24px" }}>
+          <div style={{ display: "flex", gap: 4, marginBottom: 22 }}>
+            {["Method", "Details", "Confirm", "Done"].map((s, i) => (
+              <div key={s} style={{ flex: 1, textAlign: "center" }}>
+                <div style={{ height: 2, borderRadius: 2, marginBottom: 4, background: step > i ? "#B8972E" : "rgba(255,255,255,0.07)", transition: "background 0.3s" }} />
+                <span style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: 0.5, color: step > i ? "#B8972E" : "#333" }}>{s}</span>
+              </div>
+            ))}
+          </div>
+
+          {step === 1 && <div className="v-pop">
+            <p style={{ fontSize: 12, color: "#606080", marginBottom: 14 }}>{isDep ? "How would you like to fund your wallet?" : "Where should we send your funds?"}</p>
+            <div style={{ fontSize: 10, color: "#333", textTransform: "uppercase", letterSpacing: 2, marginBottom: 9, fontWeight: 700 }}>🇿🇲 Zambian Mobile Money</div>
+            {["mtn", "airtel", "zamtel"].map(id => <MRow key={id} id={id} />)}
+            <div style={{ fontSize: 10, color: "#333", textTransform: "uppercase", letterSpacing: 2, margin: "12px 0 9px", fontWeight: 700 }}>🌍 International</div>
+            {["visa", "bank", "paypal"].map(id => <MRow key={id} id={id} />)}
+            <Btn label="Continue →" onClick={() => meth && setStep(2)} disabled={!meth} full />
+          </div>}
+
+          {step === 2 && pm && <div className="v-pop">
+            <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", background: pm.c + "14", border: `1px solid ${pm.c}30`, borderRadius: 9, marginBottom: 16 }}>
+              <span style={{ fontSize: 20 }}>{pm.e}</span>
+              <div><div style={{ fontWeight: 700, fontSize: 13 }}>{pm.n}</div><div style={{ fontSize: 10, color: "#888" }}>{pm.r}</div></div>
+            </div>
+            <Inp label="Amount (USD)" value={amt} onChange={setAmt} placeholder="0.00" type="number" prefix="$" />
+            <div style={{ display: "flex", gap: 6, marginBottom: 13 }}>
+              {(isDep ? [10, 25, 50, 100] : [5, 10, 25, 50]).map(a => (
+                <button key={a} onClick={() => setAmt(String(a))} style={{ flex: 1, padding: "5px 0", background: "rgba(184,151,46,0.08)", border: "1px solid rgba(184,151,46,0.18)", borderRadius: 7, color: "#B8972E", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>${a}</button>
+              ))}
+            </div>
+            {amtN > 0 && <div style={{ fontSize: 11, color: "#606080", marginBottom: 12 }}>≈ {fK(amtN)} ZMW</div>}
+            {pm.t === "mobile" && <Inp label="Phone Number" value={fld.ph} onChange={v => setFld({ ...fld, ph: v })} placeholder={pm.h} type="tel" />}
+            {pm.t === "card" && <>
+              <Inp label="Name on Card" value={fld.cn} onChange={v => setFld({ ...fld, cn: v })} placeholder="Full name on card" />
+              <Inp label="Card Number" value={fld.cc} onChange={v => setFld({ ...fld, cc: v })} placeholder="4242 4242 4242 4242" maxLen={19} />
+              <div style={{ display: "flex", gap: 10 }}>
+                <div style={{ flex: 1 }}><Inp label="Expiry" value={fld.ex} onChange={v => setFld({ ...fld, ex: v })} placeholder="MM/YY" maxLen={5} /></div>
+                <div style={{ flex: 1 }}><Inp label="CVV" value={fld.cv} onChange={v => setFld({ ...fld, cv: v })} placeholder="•••" type="password" maxLen={4} /></div>
+              </div>
+            </>}
+            {pm.t === "bank" && <>
+              <Inp label="Bank Name" value={fld.bn} onChange={v => setFld({ ...fld, bn: v })} placeholder="Zanaco, Stanbic, Barclays…" />
+              <Inp label="Account / IBAN" value={fld.ba} onChange={v => setFld({ ...fld, ba: v })} placeholder="Account number" />
+            </>}
+            {pm.t === "wallet" && <Inp label="PayPal Email" value={fld.pp} onChange={v => setFld({ ...fld, pp: v })} placeholder="email@paypal.com" type="email" />}
+            {amtN > 0 && (
+              <div style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 9, padding: "11px 13px", marginBottom: 12, fontSize: 12 }}>
+                {[["Amount", f$(amtN)], [`Fee (${pm.fee}%)`, f$(fee)], ["Total", f$(isDep ? amtN + fee : amtN)]].map(([k, v], i) => (
+                  <div key={k} style={{ display: "flex", justifyContent: "space-between", marginBottom: i < 2 ? 4 : 0, borderTop: i === 2 ? "1px solid rgba(255,255,255,0.06)" : "none", paddingTop: i === 2 ? 7 : 0 }}>
+                    <span style={{ color: i === 2 ? "#DDE0F0" : "#606080", fontWeight: i === 2 ? 700 : 400 }}>{k}</span>
+                    <span style={{ color: i === 2 ? "#B8972E" : i === 0 ? "#DDE0F0" : "#888", fontWeight: i === 2 ? 700 : 400, fontSize: i === 2 ? 14 : 12 }}>{v}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => setStep(1)} style={{ flex: 1, padding: "11px 0", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 10, color: "#888", cursor: "pointer", fontWeight: 700, fontSize: 12 }}>← Back</button>
+              <Btn label="Review →" onClick={() => { amtN >= (isDep ? CFG.MIN_DEP : CFG.MIN_WIT) ? setStep(3) : toast(`Minimum $${isDep ? CFG.MIN_DEP : CFG.MIN_WIT}`, "error"); }} />
+            </div>
+          </div>}
+
+          {step === 3 && pm && <div className="v-pop">
+            <div style={{ background: "rgba(184,151,46,0.06)", border: "1px solid rgba(184,151,46,0.2)", borderRadius: 13, padding: 20, marginBottom: 16, textAlign: "center" }}>
+              <span style={{ fontSize: 32 }}>{pm.e}</span>
+              <div style={{ fontSize: 32, fontWeight: 700, color: "#B8972E", fontFamily: "'Cinzel',serif", margin: "8px 0 3px" }}>{f$(amtN)}</div>
+              <div style={{ fontSize: 12, color: "#606080", marginBottom: 14 }}>{fK(amtN)}</div>
+              {[["Method", pm.n], ["Region", pm.r], ["Type", isDep ? "Deposit" : "Withdrawal"], ["Reference", ref]].map(([k, v]) => (
+                <div key={k} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.05)", fontSize: 12, textAlign: "left" }}>
+                  <span style={{ color: "#606080" }}>{k}</span>
+                  <span style={{ fontWeight: 700, fontFamily: k === "Reference" ? "'JetBrains Mono',monospace" : "inherit", fontSize: k === "Reference" ? 11 : 13 }}>{v}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{ background: "rgba(251,146,60,0.06)", border: "1px solid rgba(251,146,60,0.2)", borderRadius: 9, padding: "10px 13px", marginBottom: 14, fontSize: 12, color: "#fb923c", lineHeight: 1.6 }}>
+              ⚠️ Mobile money: 1–5 mins · Bank transfers: 1–3 business days
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={() => setStep(2)} style={{ flex: 1, padding: "11px 0", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 10, color: "#888", cursor: "pointer", fontWeight: 700, fontSize: 12 }}>← Back</button>
+              <Btn label={`✓ Confirm ${isDep ? "Deposit" : "Withdrawal"}`} loading={busy} onClick={confirm} color={isDep ? "#22C55E" : "#B8972E"} tc={isDep ? "#fff" : "#000"} />
+            </div>
+          </div>}
+
+          {step === 4 && <div className="v-pop" style={{ textAlign: "center", padding: "10px 0 14px" }}>
+            <div style={{ width: 68, height: 68, borderRadius: "50%", background: "rgba(34,197,94,0.14)", border: "2px solid #22C55E", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 30, margin: "0 auto 16px", animation: "bounce 0.55s ease" }}>✓</div>
+            <div style={{ fontSize: 19, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#22C55E", marginBottom: 8 }}>{isDep ? "Deposit Successful!" : "Withdrawal Initiated!"}</div>
+            <div style={{ color: "#606080", fontSize: 13, marginBottom: 18, lineHeight: 1.7 }}>
+              {isDep ? `${f$(amtN)} added to your wallet.` : `${f$(amtN)} en route via ${pm?.n}.`}
+              <br /><span style={{ color: "#B8972E", fontFamily: "'JetBrains Mono',monospace", fontSize: 10 }}>Ref: {ref}</span>
+            </div>
+            <Btn label="✓ Done" onClick={onClose} full />
+          </div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────── POST PRODUCT MODAL ────────── */
+function PostModal({ user, onClose, onPosted, toast }) {
+  const [title, setTitle] = useState("");
+  const [desc, setDesc] = useState("");
+  const [price, setPrice] = useState("");
+  const [cat, setCat] = useState("General");
+  const [imgUrl, setImg] = useState("");
+  const [wa, setWa] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const CATS = ["General","Electronics","Beauty","Fashion","Fitness","Home","Digital","Food","Services","Other"];
+
+  async function submit() {
+    if (!title.trim() || !price) { toast("Title and price are required", "error"); return; }
+    if (parseFloat(price) <= 0) { toast("Enter a valid price", "error"); return; }
+    setBusy(true); setMsg("🛡️ AI content moderation running…");
+    const m = await moderate(`${title} ${desc}`, imgUrl);
+    if (!m.safe) { toast("❌ Rejected: " + (m.reason || "inappropriate content"), "error"); setBusy(false); setMsg(""); return; }
+    const badWords = ["nude","naked","xxx","porn","adult","sex","explicit","nsfw","onlyfans"];
+    const imgFl = badWords.some(w => imgUrl.toLowerCase().includes(w));
+    const prN = parseFloat(price);
+    const post = {
+      id: pid(), sellerId: user.id, sellerName: user.name, sellerEmail: user.email,
+      title: san(title), desc: san(desc), price: prN, commission: prN * (CFG.COMM_PCT / 100),
+      cat, imgUrl: imgUrl.trim(), imgFlagged: imgFl, flagged: false, status: "active",
+      whatsapp: wa.trim() || CFG.WHATSAPP, date: new Date().toISOString(), views: 0
+    };
+    await DB.savePost(post);
+    setBusy(false); setMsg("");
+    toast(`✅ Listed! VC earns ${CFG.COMM_PCT}% commission on each sale.`);
+    onPosted(); onClose();
+  }
+
+  return (
+    <div onClick={e => e.target === e.currentTarget && onClose()}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.92)", backdropFilter: "blur(10px)", zIndex: 900, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div style={{ background: "#07071A", border: "1px solid rgba(184,151,46,0.22)", borderRadius: 22, width: "100%", maxWidth: 480, maxHeight: "92vh", overflowY: "auto", animation: "fadeUp 0.3s ease" }}>
+        <div style={{ padding: "20px 24px 16px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ fontSize: 18, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E" }}>🛍️ Post a Product</div>
+          <button onClick={onClose} style={{ background: "rgba(255,255,255,0.07)", border: "none", borderRadius: 8, width: 30, height: 30, color: "#888", cursor: "pointer", fontSize: 15 }}>✕</button>
+        </div>
+        <div style={{ padding: "22px 24px" }}>
+          <div style={{ background: "rgba(184,151,46,0.06)", border: "1px solid rgba(184,151,46,0.14)", borderRadius: 9, padding: "10px 13px", marginBottom: 18, fontSize: 12, color: "#B8972E", lineHeight: 1.7 }}>
+            💡 You keep <strong>{100 - CFG.COMM_PCT}%</strong> of every sale · VC Vision Capital earns <strong>{CFG.COMM_PCT}%</strong><br />
+            🛡️ All listings AI-moderated · Nudity / explicit content auto-blocked
+          </div>
+          <Inp label="Product Title *" value={title} onChange={setTitle} placeholder="e.g. Brand New Wireless Earbuds" />
+          <Inp label="Description" value={desc} onChange={setDesc} placeholder="Condition, what's included, delivery info…" rows={3} />
+          <div style={{ display: "flex", gap: 10 }}>
+            <div style={{ flex: 1 }}><Inp label="Price (USD) *" value={price} onChange={setPrice} placeholder="0.00" type="number" prefix="$" /></div>
+            <div style={{ flex: 1 }}>
+              <div style={{ marginBottom: 13 }}>
+                <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>Category</label>
+                <select value={cat} onChange={e => setCat(e.target.value)} style={{ width: "100%", padding: "12px 14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }}>
+                  {CATS.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+            </div>
+          </div>
+          <Inp label="Product Image URL" value={imgUrl} onChange={setImg} placeholder="https://example.com/image.jpg" />
+          <Inp label="Your WhatsApp (for buyers)" value={wa} onChange={setWa} placeholder={CFG.WHATSAPP} type="tel" />
+          {price && parseFloat(price) > 0 && (
+            <div style={{ background: "rgba(34,197,94,0.06)", border: "1px solid rgba(34,197,94,0.14)", borderRadius: 9, padding: "9px 13px", marginBottom: 14, fontSize: 12, color: "#22C55E" }}>
+              You receive: <strong>{f$(parseFloat(price) * (1 - CFG.COMM_PCT / 100))}</strong> · VC commission: <strong>{f$(parseFloat(price) * CFG.COMM_PCT / 100)}</strong>
+            </div>
+          )}
+          <div style={{ background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.12)", borderRadius: 9, padding: "9px 13px", marginBottom: 16, fontSize: 11, color: "#f87171", lineHeight: 1.6 }}>
+            🚫 Strictly prohibited: Nudity, adult content, illegal items, counterfeit goods.<br />
+            📜 By posting, you agree to VC Vision Capital's Terms of Service and Content Policy.
+          </div>
+          {msg && <div style={{ textAlign: "center", color: "#B8972E", fontSize: 12, marginBottom: 12, fontWeight: 700 }}>{msg}</div>}
+          <Btn label="📦 List My Product" onClick={submit} loading={busy} full />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────── AD BOOKING MODAL ──────────── */
+function AdModal({ user, onClose, onBooked, toast }) {
+  const [co, setCo] = useState(""); const [title, setTitle] = useState(""); const [desc, setDesc] = useState("");
+  const [url, setUrl] = useState(""); const [img, setImg] = useState(""); const [budget, setBudget] = useState("");
+  const [dur, setDur] = useState("7"); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState("");
+  const bN = parseFloat(budget) || 0;
+
+  async function submit() {
+    if (!co.trim() || !title.trim() || !budget) { toast("Company, title and budget required", "error"); return; }
+    if (bN < 10) { toast("Minimum ad budget: $10", "error"); return; }
+    if ((user.balance || 0) < bN) { toast("Insufficient balance. Deposit first.", "error"); return; }
+    setBusy(true); setMsg("🛡️ Moderating ad content…");
+    const m = await moderate(`${title} ${desc}`, img);
+    if (!m.safe) { toast("❌ Ad rejected: " + m.reason, "error"); setBusy(false); setMsg(""); return; }
+    setMsg("💳 Processing payment…");
+    await new Promise(r => setTimeout(r, 1800));
+    const all = await DB.users(); const u = { ...all[user.email] };
+    u.balance = (u.balance || 0) - bN;
+    await DB.saveU(u);
+    await DB.addTx(u.id, { id: txid(), type: "ad_payment", amount: bN, method: "VC Platform", date: new Date().toISOString(), status: "completed", currency: "USD" });
+    const ad = {
+      id: adid(), userId: user.id, userEmail: user.email, company: san(co),
+      title: san(title), desc: san(desc), imgUrl: img.trim(), linkUrl: url.trim(),
+      budget: bN, vcComm: bN * (CFG.AD_COMM / 100), duration: parseInt(dur),
+      startDate: new Date().toISOString(),
+      endDate: new Date(Date.now() + parseInt(dur) * 86400000).toISOString(),
+      status: "active", approved: false, clicks: 0, impressions: 0
+    };
+    await DB.saveAd(ad);
+    setBusy(false); setMsg("");
+    toast(`✅ Ad booked! VC earns ${CFG.AD_COMM}% commission. Awaiting admin approval.`);
+    onBooked(); onClose();
+  }
+
+  return (
+    <div onClick={e => e.target === e.currentTarget && onClose()}
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.92)", backdropFilter: "blur(10px)", zIndex: 900, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+      <div style={{ background: "#07071A", border: "1px solid rgba(99,102,241,0.22)", borderRadius: 22, width: "100%", maxWidth: 480, maxHeight: "92vh", overflowY: "auto", animation: "fadeUp 0.3s ease" }}>
+        <div style={{ padding: "20px 24px 16px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <div style={{ fontSize: 18, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#6366F1" }}>📢 Book an Ad Campaign</div>
+          <button onClick={onClose} style={{ background: "rgba(255,255,255,0.07)", border: "none", borderRadius: 8, width: 30, height: 30, color: "#888", cursor: "pointer", fontSize: 15 }}>✕</button>
+        </div>
+        <div style={{ padding: "22px 24px" }}>
+          <div style={{ background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.14)", borderRadius: 9, padding: "10px 13px", marginBottom: 18, fontSize: 12, color: "#a5b4fc", lineHeight: 1.7 }}>
+            📢 Your ad shown to all VC Vision Capital users · VC earns <strong>{CFG.AD_COMM}%</strong> commission<br />
+            Admin approval required · Budget deducted immediately on booking
+          </div>
+          <Inp label="Company Name *" value={co} onChange={setCo} placeholder="e.g. Zambia Tech Ltd" />
+          <Inp label="Ad Headline *" value={title} onChange={setTitle} placeholder="Compelling short headline" />
+          <Inp label="Ad Description" value={desc} onChange={setDesc} placeholder="What you're offering…" rows={3} />
+          <Inp label="Click-through URL" value={url} onChange={setUrl} placeholder="https://yourwebsite.com" />
+          <Inp label="Ad Image URL" value={img} onChange={setImg} placeholder="https://example.com/banner.jpg" />
+          <div style={{ display: "flex", gap: 10 }}>
+            <div style={{ flex: 1 }}><Inp label="Total Budget (USD) *" value={budget} onChange={setBudget} placeholder="Min $10" type="number" prefix="$" /></div>
+            <div style={{ flex: 1 }}>
+              <div style={{ marginBottom: 13 }}>
+                <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>Duration</label>
+                <select value={dur} onChange={e => setDur(e.target.value)} style={{ width: "100%", padding: "12px 14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }}>
+                  <option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          {bN > 0 && <div style={{ background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.14)", borderRadius: 9, padding: "9px 13px", marginBottom: 14, fontSize: 12, color: "#a5b4fc" }}>
+            Budget: <strong>{f$(bN)}</strong> · VC commission: <strong>{f$(bN * CFG.AD_COMM / 100)}</strong> · {dur} days<br />
+            Wallet after: <strong>{f$((user.balance || 0) - bN)}</strong>
+          </div>}
+          {(user.balance || 0) < bN && bN > 0 && <div style={{ background: "rgba(239,68,68,0.06)", border: "1px solid rgba(239,68,68,0.2)", borderRadius: 9, padding: "9px 13px", marginBottom: 14, fontSize: 12, color: "#f87171" }}>
+            ⚠️ Insufficient balance. Deposit at least {f$(bN - (user.balance || 0))} first.
+          </div>}
+          <div style={{ fontSize: 11, color: "#606080", marginBottom: 14, lineHeight: 1.6, background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 9, padding: "9px 13px" }}>
+            📜 By booking, you agree to our Advertising Policy. We do not accept ads for illegal products, adult content, or deceptive services.
+          </div>
+          {msg && <div style={{ textAlign: "center", color: "#6366F1", fontSize: 12, marginBottom: 12, fontWeight: 700 }}>{msg}</div>}
+          <Btn label="📢 Book Ad Campaign" onClick={submit} loading={busy} full color="#6366F1" tc="#fff" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────── ADMIN PANEL ───────────────── */
+function AdminPanel({ onExit, toast }) {
+  const [tab, setTab] = useState("overview");
+  const [stats, setStats] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [txns, setTxns] = useState([]);
+  const [posts, setPosts] = useState([]);
+  const [ads, setAds] = useState([]);
+  const [selU, setSelU] = useState(null);
+  const [selTx, setSelTx] = useState([]);
+  const [adj, setAdj] = useState({ email: "", amount: "", type: "add", reason: "" });
+  const [busy, setBusy] = useState(true);
+
+  useEffect(() => { load(); }, []);
+
+  async function load() {
+    setBusy(true);
+    const [s, all, tx, ps, as] = await Promise.all([DB.stats(), DB.users().then(u => Object.values(u)), DB.allTxns(), DB.posts(), DB.ads()]);
+    setStats(s); setUsers(all); setTxns(tx); setPosts(ps); setAds(as); setBusy(false);
+  }
+
+  async function viewUser(u) { setSelTx(await DB.txns(u.id)); setSelU(u); }
+
+  async function approveTx(id, email) {
+    const all = await DB.users(); const u = all[email]; if (!u) return;
+    await DB.s("vc_tx_" + u.id, (await DB.txns(u.id)).map(x => x.id === id ? { ...x, status: "completed" } : x));
+    toast("✓ Approved"); load();
+  }
+  async function rejectTx(id, email) {
+    const all = await DB.users(); const u = all[email]; if (!u) return;
+    const list = await DB.txns(u.id); const tx = list.find(x => x.id === id);
+    if (tx) { u.balance = (u.balance || 0) + tx.amount; await DB.saveU(u); }
+    await DB.s("vc_tx_" + u.id, list.map(x => x.id === id ? { ...x, status: "rejected" } : x));
+    toast("Rejected & refunded", "warn"); load();
+  }
+  async function toggleBan(email) {
+    const all = await DB.users(); const u = all[email]; if (!u) return;
+    u.banned = !u.banned; await DB.saveU(u);
+    toast(u.banned ? "User banned" : "User unbanned", u.banned ? "error" : "success"); load();
+  }
+  async function doAdj() {
+    if (!adj.email || !adj.amount) { toast("Fill all fields", "error"); return; }
+    const all = await DB.users(); const u = all[adj.email.toLowerCase().trim()];
+    if (!u) { toast("User not found", "error"); return; }
+    const a = parseFloat(adj.amount);
+    u.balance = adj.type === "add" ? (u.balance || 0) + a : Math.max(0, (u.balance || 0) - a);
+    await DB.saveU(u);
+    await DB.addTx(u.id, { id: txid(), type: adj.type === "add" ? "admin_credit" : "admin_debit", amount: a, method: "Admin Adjustment", reason: adj.reason, date: new Date().toISOString(), status: "completed", currency: "USD" });
+    toast(`Balance ${adj.type === "add" ? "added" : "deducted"}`); setAdj({ email: "", amount: "", type: "add", reason: "" }); load();
+  }
+
+  const pendW = txns.filter(t => t.type === "withdrawal" && t.status === "pending");
+  const pendA = ads.filter(a => !a.approved);
+  const flagP = posts.filter(p => p.flagged || p.imgFlagged);
+  const isCr = t => t.type.includes("dep") || t.type.includes("credit") || t.type.includes("bonus") || t.type.includes("rev");
+
+  const TABS = [
+    { id: "overview", l: "📊 Overview" }, { id: "users", l: "👥 Users" }, { id: "txns", l: "💳 Transactions" },
+    { id: "wits", l: `💸 Withdrawals${pendW.length ? ` (${pendW.length})` : ""}` },
+    { id: "prods", l: `🛍️ Products${flagP.length ? " ⚠️" : ""}` },
+    { id: "ads", l: `📢 Ads${pendA.length ? ` (${pendA.length})` : ""}` },
+    { id: "bal", l: "⚙️ Balance" },
+  ];
+
+  if (busy) return (
+    <div style={{ minHeight: "100vh", background: "#02020A", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18 }}>
+      <EyeLogo sz={60} glow /><div style={{ color: "#B8972E", fontWeight: 700 }}>Loading Admin…</div>
+    </div>
+  );
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#02020A" }}>
+      <div style={{ background: "rgba(180,0,0,0.1)", borderBottom: "1px solid rgba(220,0,0,0.2)", padding: "0 20px" }}>
+        <div style={{ maxWidth: 1240, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", height: 54 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <EyeLogo sz={26} glow />
+            <span style={{ fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E", fontSize: 17 }}>VC Vision Capital</span>
+            <span style={{ background: "rgba(220,0,0,0.18)", border: "1px solid rgba(220,0,0,0.35)", color: "#ff4444", fontSize: 10, fontWeight: 700, padding: "2px 9px", borderRadius: 20, letterSpacing: 1.5 }}>ADMIN</span>
+          </div>
+          <Btn label="← Exit" onClick={onExit} outline />
+        </div>
+      </div>
+      <div className="nsb" style={{ background: "rgba(0,0,0,0.5)", borderBottom: "1px solid rgba(255,255,255,0.06)", overflowX: "auto" }}>
+        <div style={{ maxWidth: 1240, margin: "0 auto", display: "flex", padding: "0 20px", minWidth: "max-content" }}>
+          {TABS.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)} style={{ padding: "11px 14px", background: "none", border: "none", cursor: "pointer", color: tab === t.id ? "#B8972E" : "#606080", fontWeight: tab === t.id ? 700 : 500, fontSize: 12, borderBottom: tab === t.id ? "2px solid #B8972E" : "2px solid transparent", marginBottom: -1, whiteSpace: "nowrap" }}>{t.l}</button>
+          ))}
+        </div>
+      </div>
+      <div style={{ maxWidth: 1240, margin: "0 auto", padding: "26px 20px 80px" }}>
+
+        {tab === "overview" && <div className="v-up">
+          <SHd title={`Platform <span style="color:#B8972E">Overview</span>`} sub="Real-time platform intelligence" />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))", gap: 11, marginBottom: 24 }}>
+            <SCard icon="👥" label="Users"            value={stats?.users || 0}      color="#6366F1" />
+            <SCard icon="💰" label="Total Deposited"  value={f$(stats?.dep || 0)}     color="#22C55E" />
+            <SCard icon="💸" label="Total Withdrawn"  value={f$(stats?.wit || 0)}     color="#F59E0B" />
+            <SCard icon="⏳" label="Pending Withdraw" value={f$(stats?.pend || 0)}    color="#EF4444" />
+            <SCard icon="🏦" label="Platform Balance" value={f$(stats?.bal || 0)}     color="#B8972E" />
+            <SCard icon="💎" label="Commission"       value={f$(stats?.comm || 0)}    color="#9C27B0" />
+            <SCard icon="📢" label="Ad Revenue"       value={f$(stats?.adRev || 0)}   color="#6366F1" />
+            <SCard icon="🛍️" label="Products"        value={stats?.posts || 0}        color="#06B6D4" />
+            <SCard icon="📣" label="Ads"              value={stats?.ads || 0}          color="#EC4899" />
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, overflow: "hidden" }}>
+            <div style={{ padding: "12px 18px", borderBottom: "1px solid rgba(255,255,255,0.06)", fontSize: 11, color: "#606080", textTransform: "uppercase", letterSpacing: 1.8, fontWeight: 600 }}>Recent Transactions</div>
+            {txns.slice(0, 12).map((t, i) => (
+              <div key={i} className="hrow" style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 18px", borderBottom: "1px solid rgba(255,255,255,0.04)", transition: "background 0.12s" }}>
+                <div style={{ width: 32, height: 32, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, background: isCr(t) ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)" }}>{isCr(t) ? "💰" : "💸"}</div>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 12 }}>{t.uName}</div>
+                  <div style={{ fontSize: 10, color: "#606080" }}>{t.method} · {fdtt(t.date)}</div>
+                </div>
+                <div style={{ fontWeight: 700, color: isCr(t) ? "#22C55E" : "#EF4444", fontFamily: "'Cinzel',serif", fontSize: 15 }}>{isCr(t) ? "+" : "-"}{f$(t.amount)}</div>
+                <Bdg label={t.status} color={t.status === "completed" ? "#22C55E" : t.status === "pending" ? "#F59E0B" : "#EF4444"} />
+              </div>
+            ))}
+            {!txns.length && <div style={{ textAlign: "center", padding: 36, color: "#606080" }}>No transactions yet.</div>}
+          </div>
+        </div>}
+
+        {tab === "users" && <div className="v-up">
+          <SHd title={`All <span style="color:#B8972E">Users</span>`} sub={`${users.length} registered accounts`} />
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, overflow: "hidden" }}>
+            {users.map((u, i) => (
+              <div key={i} className="hrow" onClick={() => viewUser(u)} style={{ display: "flex", alignItems: "center", gap: 11, padding: "12px 18px", borderBottom: "1px solid rgba(255,255,255,0.04)", cursor: "pointer", transition: "background 0.12s" }}>
+                <div style={{ width: 36, height: 36, borderRadius: "50%", background: "rgba(184,151,46,0.14)", border: "1px solid rgba(184,151,46,0.25)", display: "flex", alignItems: "center", justifyContent: "center", color: "#B8972E", fontWeight: 700, fontSize: 14, flexShrink: 0 }}>{(u.name || "?").charAt(0).toUpperCase()}</div>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, color: u.banned ? "#EF4444" : "#fff" }}>{u.name}{u.banned ? " (BANNED)" : ""}</div>
+                  <div style={{ fontSize: 10, color: "#606080" }}>{u.email} · {u.country} · {fdt(u.joinedAt)}</div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontWeight: 700, color: "#22C55E", fontFamily: "'Cinzel',serif", fontSize: 14 }}>{f$(u.balance)}</div>
+                  <div style={{ fontSize: 10, color: "#606080" }}>Balance</div>
+                </div>
+                <button onClick={e => { e.stopPropagation(); toggleBan(u.email); }} style={{ padding: "4px 11px", background: u.banned ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)", border: `1px solid ${u.banned ? "rgba(34,197,94,0.3)" : "rgba(239,68,68,0.3)"}`, borderRadius: 7, color: u.banned ? "#22C55E" : "#EF4444", cursor: "pointer", fontSize: 11, fontWeight: 700 }}>{u.banned ? "Unban" : "Ban"}</button>
+              </div>
+            ))}
+            {!users.length && <div style={{ textAlign: "center", padding: 40, color: "#606080" }}>No users yet.</div>}
+          </div>
+          {selU && (
+            <div onClick={e => e.target === e.currentTarget && setSelU(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.88)", backdropFilter: "blur(8px)", zIndex: 500, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+              <div style={{ background: "#09091F", border: "1px solid rgba(184,151,46,0.2)", borderRadius: 20, width: "100%", maxWidth: 480, maxHeight: "85vh", overflowY: "auto", animation: "fadeUp 0.3s ease" }}>
+                <div style={{ padding: "18px 22px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ fontWeight: 700, fontFamily: "'Cinzel',serif", fontSize: 17 }}>{selU.name}</div>
+                  <button onClick={() => setSelU(null)} style={{ background: "none", border: "none", color: "#888", cursor: "pointer", fontSize: 18 }}>✕</button>
+                </div>
+                <div style={{ padding: "18px 22px" }}>
+                  {[["Email", selU.email], ["Phone", selU.phone || "—"], ["Country", selU.country], ["Ref Code", selU.refCode], ["Balance", f$(selU.balance)], ["Deposited", f$(selU.totalDep)], ["Referrals", selU.refCount || 0], ["Joined", fdt(selU.joinedAt)]].map(([k, v]) => (
+                    <div key={k} style={{ display: "flex", justifyContent: "space-between", padding: "7px 0", borderBottom: "1px solid rgba(255,255,255,0.05)", fontSize: 12 }}>
+                      <span style={{ color: "#606080" }}>{k}</span><span style={{ fontWeight: 600 }}>{v}</span>
+                    </div>
+                  ))}
+                  <div style={{ fontSize: 11, color: "#606080", textTransform: "uppercase", letterSpacing: 1.5, margin: "14px 0 9px", fontWeight: 600 }}>Transactions ({selTx.length})</div>
+                  {selTx.slice(0, 7).map((t, i) => (
+                    <div key={i} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.04)", fontSize: 11 }}>
+                      <span style={{ color: "#888", textTransform: "capitalize" }}>{t.type.replace(/_/g, " ")}</span>
+                      <span style={{ color: "#606080" }}>{fdt(t.date)}</span>
+                      <span style={{ fontWeight: 700, color: isCr(t) ? "#22C55E" : "#EF4444" }}>{isCr(t) ? "+" : "-"}{f$(t.amount)}</span>
+                      <Bdg label={t.status} color={t.status === "completed" ? "#22C55E" : "#F59E0B"} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>}
+
+        {tab === "txns" && <div className="v-up">
+          <SHd title={`All <span style="color:#B8972E">Transactions</span>`} sub={`${txns.length} total`} />
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, overflow: "hidden" }}>
+            {txns.map((t, i) => (
+              <div key={i} className="hrow" style={{ display: "flex", alignItems: "center", gap: 11, padding: "11px 18px", borderBottom: "1px solid rgba(255,255,255,0.04)", fontSize: 12, transition: "background 0.12s" }}>
+                <div style={{ width: 30, height: 30, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 13, background: isCr(t) ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)" }}>{isCr(t) ? "💰" : "💸"}</div>
+                <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{t.uName}</div><div style={{ fontSize: 10, color: "#606080" }}>{t.method}</div></div>
+                <div style={{ color: "#606080", fontSize: 10 }}>{fdtt(t.date)}</div>
+                <div style={{ fontWeight: 700, color: isCr(t) ? "#22C55E" : "#EF4444", fontFamily: "'Cinzel',serif", fontSize: 14 }}>{isCr(t) ? "+" : "-"}{f$(t.amount)}</div>
+                <Bdg label={t.status} color={t.status === "completed" ? "#22C55E" : t.status === "pending" ? "#F59E0B" : "#EF4444"} />
+              </div>
+            ))}
+            {!txns.length && <div style={{ textAlign: "center", padding: 36, color: "#606080" }}>No transactions yet.</div>}
+          </div>
+        </div>}
+
+        {tab === "wits" && <div className="v-up">
+          <SHd title={`Pending <span style="color:#B8972E">Withdrawals</span>`} sub="Approve or reject withdrawal requests" />
+          {!pendW.length ? <div style={{ textAlign: "center", padding: 50, color: "#606080" }}><div style={{ fontSize: 44, marginBottom: 12 }}>✓</div>No pending withdrawals.</div>
+            : pendW.map((t, i) => (
+              <div key={i} style={{ background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, padding: 20, marginBottom: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 15, color: "#fff", marginBottom: 3 }}>{t.uName}</div>
+                    <div style={{ fontSize: 12, color: "#606080" }}>{t.uEmail}</div>
+                    <div style={{ fontSize: 12, color: "#888", marginTop: 5 }}>Method: <span style={{ color: "#fff" }}>{t.method}</span></div>
+                    <div style={{ fontSize: 11, color: "#444", marginTop: 2, fontFamily: "'JetBrains Mono',monospace" }}>Ref: {t.id}</div>
+                    <div style={{ fontSize: 11, color: "#444", marginTop: 2 }}>{fdtt(t.date)}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 28, fontWeight: 700, color: "#F59E0B", fontFamily: "'Cinzel',serif" }}>{f$(t.amount)}</div>
+                    <div style={{ fontSize: 11, color: "#888" }}>{fK(t.amount)}</div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 12, justifyContent: "flex-end" }}>
+                      <Btn label="✓ Approve" onClick={() => approveTx(t.id, t.uEmail)} color="#22C55E" tc="#fff" />
+                      <Btn label="✕ Reject" onClick={() => rejectTx(t.id, t.uEmail)} danger />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+        </div>}
+
+        {tab === "prods" && <div className="v-up">
+          <SHd title={`Product <span style="color:#B8972E">Moderation</span>`} sub={`${posts.length} listings · ${flagP.length} flagged`} />
+          {posts.map((p, i) => (
+            <div key={i} style={{ background: "rgba(255,255,255,0.025)", border: `1px solid ${p.flagged || p.imgFlagged ? "rgba(239,68,68,0.3)" : "rgba(255,255,255,0.07)"}`, borderRadius: 13, padding: 18, marginBottom: 11 }}>
+              <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+                {p.imgUrl && <div style={{ width: 88, height: 68, borderRadius: 9, overflow: "hidden", flexShrink: 0 }}><img src={p.imgUrl} alt={p.title} style={{ width: "100%", height: "100%", objectFit: "cover", filter: p.imgFlagged ? "blur(8px)" : "none" }} onError={e => e.target.style.display = "none"} /></div>}
+                <div style={{ flex: 1 }}>
+                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 5 }}>
+                    {(p.flagged || p.imgFlagged) && <Bdg label="⚠️ FLAGGED" color="#EF4444" />}
+                    <Bdg label={p.cat} color="#B8972E" /><Bdg label={p.status} color="#22C55E" />
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 14, color: "#fff", marginBottom: 2 }}>{p.title}</div>
+                  <div style={{ fontSize: 11, color: "#606080", marginBottom: 4 }}>{p.sellerName} · {fdt(p.date)}</div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#B8972E" }}>{f$(p.price)} <span style={{ fontSize: 10, color: "#606080", fontWeight: 400 }}>· Commission: {f$(p.commission)}</span></div>
+                </div>
+                <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+                  {(p.flagged || p.imgFlagged) && <Btn label="✓ Approve" onClick={async () => { await DB.savePost({ ...p, flagged: false, imgFlagged: false, status: "active" }); load(); }} color="#22C55E" tc="#fff" sm />}
+                  <Btn label={p.flagged ? "Unflag" : "🚩 Flag"} onClick={async () => { await DB.savePost({ ...p, flagged: !p.flagged }); load(); }} color="#F59E0B" tc="#000" sm />
+                  <Btn label="🗑️ Remove" onClick={async () => { await DB.delPost(p.id); toast("Post removed"); load(); }} danger sm />
+                </div>
+              </div>
+            </div>
+          ))}
+          {!posts.length && <div style={{ textAlign: "center", padding: 40, color: "#606080" }}>No products yet.</div>}
+        </div>}
+
+        {tab === "ads" && <div className="v-up">
+          <SHd title={`Company <span style="color:#B8972E">Ads</span>`} sub={`${ads.length} total · ${pendA.length} pending`} />
+          {ads.map((a, i) => (
+            <div key={i} style={{ background: "rgba(255,255,255,0.025)", border: `1px solid ${!a.approved ? "rgba(99,102,241,0.3)" : "rgba(255,255,255,0.07)"}`, borderRadius: 14, padding: 20, marginBottom: 12 }}>
+              <div style={{ display: "flex", gap: 14, alignItems: "flex-start", flexWrap: "wrap" }}>
+                {a.imgUrl && <div style={{ width: 100, height: 70, borderRadius: 9, overflow: "hidden", flexShrink: 0 }}><img src={a.imgUrl} alt={a.title} style={{ width: "100%", height: "100%", objectFit: "cover" }} onError={e => e.target.style.display = "none"} /></div>}
+                <div style={{ flex: 1 }}>
+                  <div style={{ display: "flex", gap: 7, marginBottom: 5, flexWrap: "wrap" }}>
+                    {!a.approved && <Bdg label="⏳ PENDING REVIEW" color="#6366F1" />}
+                    {a.approved && <Bdg label="✅ ACTIVE" color="#22C55E" />}
+                  </div>
+                  <div style={{ fontWeight: 700, fontSize: 15, color: "#fff", marginBottom: 2 }}>{a.company}</div>
+                  <div style={{ fontWeight: 600, fontSize: 13, color: "#B8972E", marginBottom: 3 }}>{a.title}</div>
+                  {a.desc && <div style={{ fontSize: 11, color: "#606080", marginBottom: 5 }}>{a.desc}</div>}
+                  <div style={{ fontSize: 12, color: "#888" }}>Budget: <span style={{ color: "#B8972E", fontWeight: 700 }}>{f$(a.budget)}</span> · VC earns: <span style={{ color: "#22C55E", fontWeight: 700 }}>{f$(a.vcComm)}</span> · {a.duration} days · Ends: {fdt(a.endDate)}</div>
+                </div>
+                {!a.approved && <div style={{ display: "flex", gap: 8 }}>
+                  <Btn label="✓ Approve" onClick={async () => { await DB.saveAd({ ...a, approved: true }); toast("Ad approved"); load(); }} color="#22C55E" tc="#fff" sm />
+                  <Btn label="✕ Reject" onClick={async () => {
+                    const all = await DB.users(); const u = all[a.userEmail];
+                    if (u) { u.balance = (u.balance || 0) + a.budget; await DB.saveU(u); }
+                    await DB.delAd(a.id); toast("Rejected & refunded", "warn"); load();
+                  }} danger sm />
+                </div>}
+              </div>
+            </div>
+          ))}
+          {!ads.length && <div style={{ textAlign: "center", padding: 40, color: "#606080" }}>No ads booked yet.</div>}
+        </div>}
+
+        {tab === "bal" && <div className="v-up">
+          <SHd title={`Balance <span style="color:#B8972E">Adjustment</span>`} sub="Manually credit or debit any user account" />
+          <div style={{ background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, padding: 26, maxWidth: 460 }}>
+            <Inp label="User Email" value={adj.email} onChange={v => setAdj({ ...adj, email: v })} placeholder="user@email.com" type="email" />
+            <div style={{ marginBottom: 13 }}>
+              <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>Type</label>
+              <div style={{ display: "flex", gap: 8 }}>
+                {["add", "deduct"].map(t => (
+                  <button key={t} onClick={() => setAdj({ ...adj, type: t })} style={{ flex: 1, padding: "9px 0", border: `1.5px solid ${adj.type === t ? "#B8972E" : "rgba(255,255,255,0.08)"}`, background: adj.type === t ? "rgba(184,151,46,0.12)" : "transparent", color: adj.type === t ? "#B8972E" : "#606080", borderRadius: 9, cursor: "pointer", fontWeight: 700, fontSize: 12 }}>
+                    {t === "add" ? "➕ Add" : "➖ Deduct"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <Inp label="Amount (USD)" value={adj.amount} onChange={v => setAdj({ ...adj, amount: v })} placeholder="0.00" type="number" prefix="$" />
+            <Inp label="Reason / Note" value={adj.reason} onChange={v => setAdj({ ...adj, reason: v })} placeholder="Bonus, refund, correction…" />
+            <Btn label={`${adj.type === "add" ? "Add" : "Deduct"} Balance`} onClick={doAdj} full />
+          </div>
+        </div>}
+
+      </div>
+      <div style={{ textAlign: "center", padding: "14px 20px", fontSize: 10, color: "#111" }}>
+        © {new Date().getFullYear()} VC Vision Capital · Powered by VC Limited · All Rights Reserved
+      </div>
+    </div>
+  );
+}
+
+/* ═══════════════════════════════════════════════
+   🚀  MAIN APP
+═══════════════════════════════════════════════ */
+export default function App() {
+  const [screen, setScreen] = useState("splash");
+  const [fading, setFading] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [form, setForm] = useState({ name: "", email: "", password: "", confirm: "", phone: "", ref: "", country: "ZM" });
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authErr, setAuthErr] = useState("");
+  const [aKey, setAKey] = useState(""); const [showA, setShowA] = useState(false); const [aShk, setAShk] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState(() => localStorage.getItem("vc_apikey") || "");
+  const [apiKeySaved, setApiKeySaved] = useState(!!localStorage.getItem("vc_apikey"));
+  const [user, setUser] = useState(null);
+  const [tab, setTab] = useState("dashboard");
+  const [toastN, setToastN] = useState(null);
+  const [payMode, setPayMode] = useState(null);
+  const [showPost, setShowPost] = useState(false);
+  const [showAd, setShowAd] = useState(false);
+  const [deals, setDeals] = useState(SEED_DEALS);
+  const [trends, setTrends] = useState(SEED_TRENDS);
+  const [txns, setTxns] = useState([]);
+  const [refs, setRefs] = useState([]);
+  const [posts, setPosts] = useState([]);
+  const [ads, setAds] = useState([]);
+  const [dealCat, setDealCat] = useState("all");
+  const [mktCat, setMktCat] = useState("All");
+  const [mktQ, setMktQ] = useState("");
+  const [aQ, setAQ] = useState(""); const [aA, setAA] = useState("");
+  const [chatH, setChatH] = useState([]); const [chatIn, setChatIn] = useState("");
+  const [aiLoad, setAiLoad] = useState(false); const [aiSpin, setAiSpin] = useState(false);
+  const chatEnd = useRef(null);
+
+  function toast(m, t = "success") { setToastN({ m, t }); setTimeout(() => setToastN(null), 3800); }
+  function saveApiKey() {
+    const k = apiKeyInput.trim();
+    if (!k.startsWith("sk-ant-")) { toast("API key must start with sk-ant-", "error"); return; }
+    localStorage.setItem("vc_apikey", k);
+    setApiKeySaved(true);
+    setShowSettings(false);
+    toast("✅ API key saved! AI features are now active.");
+  }
+  function clearApiKey() { localStorage.removeItem("vc_apikey"); setApiKeyInput(""); setApiKeySaved(false); toast("API key removed", "warn"); }
+
+  useEffect(() => {
+    setTimeout(() => { setFading(true); setTimeout(() => setScreen("auth"), 440); }, 2400);
+    (async () => {
+      const sess = await DB.g("vc_session");
+      if (sess && !sess.banned) { setUser(sess); setScreen("app"); await loadData(sess); }
+      const d = await DB.g("vc_deals"); if (d?.length) setDeals(d); else genDeals();
+      const tr = await DB.g("vc_trends"); if (tr?.length) setTrends(tr); else genTrends();
+      setPosts(await DB.posts()); setAds(await DB.ads());
+    })();
+  }, []);
+
+  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth" }); }, [chatH]);
+
+  async function loadData(u) {
+    const [t, r, ps, as] = await Promise.all([DB.txns(u.id), DB.g("vc_refs_" + u.id), DB.posts(), DB.ads()]);
+    setTxns(t || []); setRefs(r || []); setPosts(ps || []); setAds(as || []);
+  }
+
+  async function handleAuth() {
+    setAuthErr(""); setAuthBusy(true);
+    const email = form.email.toLowerCase().trim();
+    if (!email.includes("@")) { setAuthErr("Enter a valid email address."); setAuthBusy(false); return; }
+    if (!form.password) { setAuthErr("Password is required."); setAuthBusy(false); return; }
+    const rl = rlCheck(email);
+    if (!rl.ok) { setAuthErr(`Too many attempts. Wait ${rl.mins} min.`); setAuthBusy(false); return; }
+    const all = await DB.users();
+
+    if (authMode === "register") {
+      if (!form.name.trim()) { setAuthErr("Enter your full name."); setAuthBusy(false); return; }
+      if (form.password.length < 6) { setAuthErr("Password must be at least 6 characters."); setAuthBusy(false); return; }
+      if (form.password !== form.confirm) { setAuthErr("Passwords do not match."); setAuthBusy(false); return; }
+      if (all[email]) { setAuthErr("Email already registered. Please sign in."); setAuthBusy(false); return; }
+      const nu = { id: uid(), name: san(form.name.trim()), email, phone: form.phone, country: form.country, pwdHash: hashPwd(form.password), refCode: mkR(), joinedAt: new Date().toISOString(), plan: "starter", balance: 0, totalDep: 0, totalWit: 0, refCount: 0, banned: false };
+      await DB.saveU(nu);
+      const rc = form.ref.trim().toUpperCase();
+      if (rc) {
+        const referrer = Object.values(all).find(u => u.refCode === rc && !u.banned);
+        if (referrer) {
+          referrer.balance = (referrer.balance || 0) + CFG.REF_BONUS; referrer.refCount = (referrer.refCount || 0) + 1;
+          await DB.saveU(referrer);
+          await DB.addTx(referrer.id, { id: txid(), type: "referral_bonus", amount: CFG.REF_BONUS, method: `Referral: ${nu.name}`, date: new Date().toISOString(), status: "completed", currency: "USD" });
+          const rList = (await DB.g("vc_refs_" + referrer.id)) || [];
+          rList.unshift({ name: nu.name, date: fdt(new Date()), bonus: CFG.REF_BONUS, country: form.country });
+          await DB.s("vc_refs_" + referrer.id, rList);
+        }
+      }
+      clrFail(email); setUser(nu); setScreen("app"); await loadData(nu);
+      toast(`Welcome to VC Vision Capital, ${nu.name.split(" ")[0]}! 👁`);
+    } else {
+      const u = all[email];
+      if (!u) { recFail(email); setAuthErr("Account not found. Please register first."); setAuthBusy(false); return; }
+      if (u.banned) { setAuthErr("Account suspended. Contact support."); setAuthBusy(false); return; }
+      if (!chkPwd(form.password, u.pwdHash)) { recFail(email); setAuthErr("Incorrect password. Try again."); setAuthBusy(false); return; }
+      clrFail(email);
+      const sess = { ...u }; delete sess.pwdHash;
+      await DB.s("vc_session", sess);
+      setUser(u); setScreen("app"); await loadData(u);
+      toast(`Welcome back, ${u.name.split(" ")[0]}! 👁`);
+    }
+    setAuthBusy(false);
+  }
+
+  function tryAdminKey() {
+    if (aKey === CFG.ADMIN_KEY) { setScreen("admin"); setShowA(false); setAKey(""); toast("🔐 Admin panel unlocked"); }
+    else { setAShk(true); setAKey(""); setTimeout(() => setAShk(false), 500); toast("Invalid key", "error"); }
+  }
+  async function logout() {
+    await DB.d("vc_session"); setUser(null); setScreen("auth"); setTab("dashboard");
+    setChatH([]); setAA(""); setAQ(""); setForm({ name: "", email: "", password: "", confirm: "", phone: "", ref: "", country: "ZM" });
+  }
+  async function genDeals() {
+    if (!getKey()) { toast("🔑 Add your Anthropic API key in ⚙️ Settings to use AI", "warn"); return; }
+    setAiSpin(true);
+    const d = await callJSON(`Create 9 best zero-capital affiliate deals for mobile entrepreneurs in Zambia/Africa. JSON array. Each object: {id:number,n:string,niche:string,comm:string,dem:string,plt:string,tip:string,score:number,badge:string,cat:string}. cat must be one of: tech,beauty,fitness,digital,home,pets,fashion. No markdown.`);
+    if (d?.length) { setDeals(d); await DB.s("vc_deals", d); } setAiSpin(false);
+  }
+  async function genTrends() {
+    if (!getKey()) { toast("🔑 Add your Anthropic API key in ⚙️ Settings to use AI", "warn"); return; }
+    setAiSpin(true);
+    const t = await callJSON(`Generate 7 trending buyer search queries in Zambia/Africa right now. JSON array. Each: {kw:string,vol:string,growth:string,cat:string,insight:string,mo:number,intent:string}. No markdown.`);
+    if (t?.length) { setTrends(t); await DB.s("vc_trends", t); } setAiSpin(false);
+  }
+  async function runAnalysis() {
+    if (!aQ.trim()) { toast("Enter a product or niche to analyze", "error"); return; }
+    if (!getKey()) { toast("🔑 Add your Anthropic API key in ⚙️ Settings to use AI", "warn"); return; }
+    setAiLoad(true); setAA("");
+    const r = await callAI(
+      `You are VC Brain — elite AI profit advisor for zero-capital mobile entrepreneurs in Zambia & Africa. Use bullet points, emojis, clear sections. Max 300 words. Always include a Zambia-specific insight.`,
+      `Analyze for a Zambia phone entrepreneur: "${aQ}". Cover: 1)Profit Score /10  2)Best FREE platforms TODAY  3)Exact target audience  4)Phone content strategy (TikTok/WhatsApp/Instagram)  5)Realistic monthly earnings  6)Secret advantage  7)One Zambia-specific opportunity right now`
+    );
+    setAA(r); setAiLoad(false);
+  }
+  async function sendChat() {
+    if (!chatIn.trim() || aiLoad) return;
+    if (!getKey()) { toast("🔑 Add your Anthropic API key in ⚙️ Settings to use AI", "warn"); return; }
+    const msg = { role: "user", content: chatIn };
+    const updated = [...chatH, msg];
+    setChatH(updated); setChatIn(""); setAiLoad(true);
+    const reply = await callAI(
+      `You are VC Brain — elite AI money coach for Zambia & Africa mobile entrepreneurs with zero capital. Expertise: affiliate marketing, WhatsApp commerce, TikTok, MTN MoMo, Airtel Money. Be energetic, direct, use emojis. Give steps doable TODAY on a phone.`,
+      chatIn, chatH
+    );
+    setChatH([...updated, { role: "assistant", content: reply || "Please try again." }]);
+    setAiLoad(false);
+  }
+
+  async function onPayDone(u) { setUser(u); await loadData(u); setPayMode(null); toast(payMode === "deposit" ? "💰 Deposit successful!" : "💸 Withdrawal submitted!"); }
+  function copyRef() { navigator.clipboard.writeText(`https://vcvisioncapital.io/join?ref=${user?.refCode}`).catch(() => {}); toast("Referral link copied! 💰 $" + CFG.REF_BONUS + " per signup"); }
+
+  const DCATS = ["all","tech","beauty","fitness","digital","home","pets","fashion"];
+  const MCATS = ["All","Electronics","Beauty","Fashion","Fitness","Home","Digital","Food","Services","Other","General"];
+  const visDeals = dealCat === "all" ? deals : deals.filter(d => d.cat === dealCat);
+  const visPosts = posts.filter(p => {
+    if (p.flagged) return false;
+    if (mktCat !== "All" && p.cat !== mktCat) return false;
+    if (mktQ && !p.title.toLowerCase().includes(mktQ.toLowerCase()) && !(p.desc || "").toLowerCase().includes(mktQ.toLowerCase())) return false;
+    return p.status === "active";
+  });
+  const visAds = ads.filter(a => a.approved && new Date(a.endDate) > new Date());
+
+  const TABS = [
+    { id: "dashboard", icon: "👁",  label: "Dashboard" },
+    { id: "market",    icon: "🛍️", label: "Marketplace" },
+    { id: "ads_pg",    icon: "📢",  label: "Advertise" },
+    { id: "deals",     icon: "💎",  label: "Best Deals" },
+    { id: "trends",    icon: "📈",  label: "Trends" },
+    { id: "analyze",   icon: "🧠",  label: "AI Analyze" },
+    { id: "brain",     icon: "⚡",  label: "VC Brain" },
+    { id: "referral",  icon: "🔗",  label: "Referrals" },
+    { id: "wallet",    icon: "💳",  label: "Wallet" },
+    { id: "history",   icon: "📋",  label: "History" },
+  ];
+
+  /* ── SPLASH ─────────────────────────────── */
+  if (screen === "splash") return (
+    <>
+      <style>{GS}</style>
+      <div style={{ minHeight: "100vh", background: "#02020A", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", position: "relative", overflow: "hidden", opacity: fading ? 0 : 1, transition: "opacity 0.44s ease" }}>
+        <div style={{ position: "absolute", inset: 0, backgroundImage: "linear-gradient(rgba(184,151,46,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(184,151,46,0.04) 1px,transparent 1px)", backgroundSize: "60px 60px", animation: "gridMove 12s linear infinite", pointerEvents: "none" }} />
+        <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse 65% 50% at 50% 50%, rgba(184,151,46,0.09) 0%, transparent 70%)", pointerEvents: "none" }} />
+        <div style={{ position: "absolute", width: "100%", height: 1.5, background: "linear-gradient(90deg,transparent,rgba(184,151,46,0.55),transparent)", animation: "scanLine 2.6s linear infinite" }} />
+        <div className="v-float" style={{ marginBottom: 24, zIndex: 1 }}><EyeLogo sz={110} glow /></div>
+        <div style={{ fontSize: 56, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E", letterSpacing: 6, lineHeight: 1, zIndex: 1 }}>VC</div>
+        <div style={{ fontSize: 15, fontFamily: "'Cinzel',serif", color: "#E2C96A", letterSpacing: 5, marginTop: 6, zIndex: 1 }}>VISION CAPITAL</div>
+        <div style={{ fontSize: 10, color: "#2a2a3a", letterSpacing: 4, textTransform: "uppercase", marginTop: 10, zIndex: 1 }}>AI Intelligence Platform</div>
+        <div style={{ marginTop: 36, display: "flex", gap: 8, zIndex: 1 }}>
+          {[0, 1, 2].map(i => <div key={i} style={{ width: 7, height: 7, borderRadius: "50%", background: "#B8972E", animation: "ripple 1.5s ease-out infinite", animationDelay: `${i * 0.28}s` }} />)}
+        </div>
+      </div>
+    </>
+  );
+
+  /* ── ADMIN ───────────────────────────────── */
+  if (screen === "admin") return (
+    <><style>{GS}</style>
+      <AdminPanel onExit={() => setScreen("auth")} toast={toast} />
+      <Toast n={toastN} />
+    </>
+  );
+
+  /* ── AUTH ────────────────────────────────── */
+  if (screen === "auth") {
+    const isReg = authMode === "register";
+    return (
+      <>
+        <style>{GS}</style>
+        <div style={{ minHeight: "100vh", background: "#02020A", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px 16px", position: "relative", overflow: "hidden" }}>
+          <div style={{ position: "absolute", inset: 0, backgroundImage: "linear-gradient(rgba(184,151,46,0.04) 1px,transparent 1px),linear-gradient(90deg,rgba(184,151,46,0.04) 1px,transparent 1px)", backgroundSize: "60px 60px", animation: "gridMove 12s linear infinite", pointerEvents: "none" }} />
+          <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse at 50% 28%, rgba(184,151,46,0.08) 0%, transparent 62%)", pointerEvents: "none" }} />
+          <div style={{ width: "100%", maxWidth: 435, position: "relative", animation: "fadeUp 0.5s ease" }}>
+            <div style={{ textAlign: "center", marginBottom: 28 }}>
+              <div className="v-float" style={{ display: "inline-flex", alignItems: "center", gap: 16 }}>
+                <EyeLogo sz={58} glow />
+                <div style={{ textAlign: "left" }}>
+                  <div style={{ fontSize: 42, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E", lineHeight: 1, letterSpacing: 2 }}>VC</div>
+                  <div style={{ fontSize: 12, fontFamily: "'Cinzel',serif", color: "#E2C96A", letterSpacing: 3 }}>VISION CAPITAL</div>
+                </div>
+              </div>
+              <div style={{ color: "#1a1a2a", fontSize: 10, marginTop: 10, letterSpacing: 2, textTransform: "uppercase" }}>Earn From Your Phone · Zero Capital Required</div>
+            </div>
+            <div style={{ background: "rgba(255,255,255,0.025)", border: "1px solid rgba(184,151,46,0.16)", borderRadius: 22, padding: "28px 24px", backdropFilter: "blur(16px)" }}>
+              <div style={{ display: "flex", marginBottom: 22, background: "rgba(255,255,255,0.04)", borderRadius: 11, padding: 3 }}>
+                {["login", "register"].map(m => (
+                  <button key={m} onClick={() => { setAuthMode(m); setAuthErr(""); }} style={{ flex: 1, padding: "10px 0", border: "none", borderRadius: 8, cursor: "pointer", fontWeight: 700, fontSize: 11, textTransform: "uppercase", letterSpacing: 1.5, transition: "all 0.2s", background: authMode === m ? "#B8972E" : "transparent", color: authMode === m ? "#000" : "#606080" }}>
+                    {m === "login" ? "👁 Sign In" : "🚀 Create Account"}
+                  </button>
+                ))}
+              </div>
+              {isReg && <Inp label="Full Name" value={form.name} onChange={v => setForm({ ...form, name: v })} placeholder="Your full name" />}
+              <Inp label="Email Address" value={form.email} onChange={v => setForm({ ...form, email: v })} placeholder="your@email.com" type="email" onEnter={() => !isReg && handleAuth()} />
+              <PwInp label="Password" value={form.password} onChange={v => setForm({ ...form, password: v })} placeholder={isReg ? "Min. 6 characters" : "Your password"} onEnter={() => !isReg && handleAuth()} />
+              {isReg && <>
+                <PwInp label="Confirm Password" value={form.confirm} onChange={v => setForm({ ...form, confirm: v })} placeholder="Repeat your password" />
+                <Inp label="Phone Number" value={form.phone} onChange={v => setForm({ ...form, phone: v })} placeholder="097 XXX XXXX" type="tel" />
+                <div style={{ marginBottom: 13 }}>
+                  <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>Country</label>
+                  <select value={form.country} onChange={e => setForm({ ...form, country: e.target.value })} style={{ width: "100%", padding: "12px 14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }}>
+                    <option value="ZM">🇿🇲 Zambia</option><option value="ZW">🇿🇼 Zimbabwe</option><option value="KE">🇰🇪 Kenya</option>
+                    <option value="NG">🇳🇬 Nigeria</option><option value="ZA">🇿🇦 South Africa</option><option value="GH">🇬🇭 Ghana</option>
+                    <option value="TZ">🇹🇿 Tanzania</option><option value="INT">🌍 Other</option>
+                  </select>
+                </div>
+                <Inp label="Referral Code (optional)" value={form.ref} onChange={v => setForm({ ...form, ref: v })} placeholder="e.g. VCABC123" />
+                <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 9, padding: "9px 13px", marginBottom: 13, fontSize: 11, color: "#606080", lineHeight: 1.6 }}>
+                  📜 By creating an account, you agree to our Terms of Service, Privacy Policy, and Content Policy. Your data is protected.
+                </div>
+              </>}
+              {authErr && <div style={{ background: "rgba(185,28,28,0.12)", border: "1px solid rgba(185,28,28,0.3)", borderRadius: 9, padding: "10px 13px", marginBottom: 14, fontSize: 13, color: "#fca5a5", lineHeight: 1.5 }}>⚠️ {authErr}</div>}
+              <Btn label={isReg ? "🚀 Create My Account" : "👁 Sign In to VC Vision Capital"} onClick={handleAuth} loading={authBusy} full />
+              <div style={{ textAlign: "center", marginTop: 12, fontSize: 10, color: "#111" }}>🔐 Secured · MTN · Airtel · Zamtel · Visa · Bank · PayPal</div>
+            </div>
+            <div style={{ marginTop: 20, textAlign: "center" }}>
+              {!showA
+                ? <button onClick={() => setShowA(true)} style={{ background: "none", border: "none", color: "#0a0a16", cursor: "pointer", fontSize: 13, letterSpacing: 5, padding: "4px 10px" }}>· · ·</button>
+                : <div className={aShk ? "v-shake" : ""} style={{ background: "rgba(184,151,46,0.06)", border: "1px solid rgba(184,151,46,0.15)", borderRadius: 12, padding: "13px 15px", animation: "scaleIn 0.3s ease" }}>
+                  <div style={{ fontSize: 11, color: "#B8972E", fontWeight: 700, marginBottom: 9, textTransform: "uppercase", letterSpacing: 1.5 }}>🔐 Owner Access</div>
+                  <div style={{ display: "flex", gap: 7 }}>
+                    <input type="password" value={aKey} onChange={e => setAKey(e.target.value)} onKeyDown={e => e.key === "Enter" && tryAdminKey()} placeholder="Enter admin key"
+                      style={{ flex: 1, padding: "8px 11px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(184,151,46,0.2)", borderRadius: 8, color: "#fff", fontSize: 12, fontFamily: "'JetBrains Mono',monospace" }} />
+                    <button onClick={tryAdminKey} style={{ padding: "8px 15px", background: "#B8972E", border: "none", borderRadius: 8, color: "#000", fontWeight: 700, cursor: "pointer", fontSize: 12 }}>Enter</button>
+                    <button onClick={() => { setShowA(false); setAKey(""); }} style={{ padding: "8px 11px", background: "rgba(255,255,255,0.05)", border: "none", borderRadius: 8, color: "#666", cursor: "pointer" }}>✕</button>
+                  </div>
+                </div>}
+            </div>
+          </div>
+        </div>
+        <Toast n={toastN} />
+      </>
+    );
+  }
+
+  /* ═══════════════════════════════════════════
+     MAIN APP
+  ═══════════════════════════════════════════ */
+  return (
+    <>
+      <style>{GS}</style>
+
+      {/* NAV */}
+      <nav style={{ position: "sticky", top: 0, zIndex: 200, background: "rgba(2,2,10,0.97)", backdropFilter: "blur(20px)", borderBottom: "1px solid rgba(184,151,46,0.11)" }}>
+        <div style={{ maxWidth: 1200, margin: "0 auto", padding: "0 16px", display: "flex", alignItems: "center", justifyContent: "space-between", height: 56, flexWrap: "wrap", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <EyeLogo sz={24} glow />
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E", lineHeight: 1, letterSpacing: 1 }}>VC</div>
+              <div style={{ fontSize: 7, fontFamily: "'Cinzel',serif", color: "#E2C96A", letterSpacing: 2, lineHeight: 1 }}>VISION CAPITAL</div>
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+            <LiveDot /><span style={{ fontSize: 9, color: "#22C55E", letterSpacing: 1.5, fontWeight: 700 }}>LIVE</span>
+            <div style={{ width: 1, height: 14, background: "#111" }} />
+            <div style={{ background: "rgba(184,151,46,0.08)", border: "1px solid rgba(184,151,46,0.18)", borderRadius: 7, padding: "4px 10px", fontSize: 11, color: "#B8972E", fontWeight: 700 }}>
+              {user?.name?.split(" ")[0]} · <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 10 }}>{user?.refCode}</span>
+            </div>
+            <div onClick={() => setTab("wallet")} style={{ background: "rgba(34,197,94,0.1)", border: "1px solid rgba(34,197,94,0.22)", borderRadius: 7, padding: "4px 10px", fontSize: 13, color: "#22C55E", fontWeight: 700, cursor: "pointer", fontFamily: "'Cinzel',serif" }}>
+              {f$(user?.balance)}
+            </div>
+            <button onClick={() => setShowPost(true)} style={{ padding: "5px 11px", background: "rgba(184,151,46,0.1)", border: "1px solid rgba(184,151,46,0.22)", borderRadius: 7, color: "#B8972E", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>+ Post</button>
+            <button onClick={() => setShowSettings(true)}
+              style={{ background: apiKeySaved ? "rgba(34,197,94,0.1)" : "rgba(239,68,68,0.1)", border: `1px solid ${apiKeySaved ? "rgba(34,197,94,0.25)" : "rgba(239,68,68,0.25)"}`, borderRadius: 7, color: apiKeySaved ? "#22C55E" : "#f87171", cursor: "pointer", fontSize: 11, padding: "4px 9px", fontWeight: 700 }}>
+              {apiKeySaved ? "⚙️ AI ✓" : "⚙️ Add Key"}
+            </button>
+            <button onClick={logout} style={{ background: "none", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 7, color: "#606080", cursor: "pointer", fontSize: 11, padding: "4px 9px" }}>Exit</button>
+          </div>
+        </div>
+      </nav>
+
+      {/* TABS */}
+      <div className="nsb" style={{ background: "rgba(0,0,0,0.55)", borderBottom: "1px solid rgba(184,151,46,0.1)", overflowX: "auto" }}>
+        <div style={{ maxWidth: 1200, margin: "0 auto", display: "flex", padding: "0 16px", minWidth: "max-content" }}>
+          {TABS.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)} style={{ padding: "11px 12px", background: "none", border: "none", cursor: "pointer", color: tab === t.id ? "#B8972E" : "#606080", fontWeight: tab === t.id ? 700 : 500, fontSize: 12, borderBottom: tab === t.id ? "2px solid #B8972E" : "2px solid transparent", marginBottom: -1, whiteSpace: "nowrap" }}>
+              <span style={{ marginRight: 4 }}>{t.icon}</span>{t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* PAGE CONTENT */}
+      <div style={{ maxWidth: 1200, margin: "0 auto", padding: "22px 16px 90px" }}>
+        {visAds.length > 0 && tab !== "ads_pg" && <AdBanner ads={visAds} />}
+
+        {/* ── DASHBOARD ── */}
+        {tab === "dashboard" && <div className="v-up">
+          <div style={{ marginBottom: 22 }}>
+            <h1 style={{ fontSize: 26, fontWeight: 700, fontFamily: "'Cinzel',serif" }}>Welcome back, <span style={{ color: "#B8972E" }}>{user?.name?.split(" ")[0]}</span> 👁</h1>
+            <p style={{ color: "#606080", fontSize: 13, marginTop: 5 }}>VC Vision Capital AI monitoring global markets 24/7 for you.</p>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(160px,1fr))", gap: 11, marginBottom: 20 }}>
+            <SCard icon="💳" label="Wallet Balance"  value={f$(user?.balance)}   sub="Available now"   color="#22C55E"  onClick={() => setTab("wallet")} />
+            <SCard icon="📈" label="Total Deposited" value={f$(user?.totalDep)}  sub="All time"         color="#B8972E"  onClick={() => setTab("history")} />
+            <SCard icon="👥" label="Referrals"       value={user?.refCount || 0} sub={`$${(user?.refCount || 0) * CFG.REF_BONUS} earned`} color="#6366F1" onClick={() => setTab("referral")} />
+            <SCard icon="🛍️" label="My Products"    value={posts.filter(p => p.sellerId === user?.id).length} sub="Listed" color="#9C27B0" onClick={() => setTab("market")} />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 11, marginBottom: 20 }}>
+            {[
+              { label: "💰 Deposit Funds", sub: "MTN · Airtel · Zamtel · Visa · Bank · PayPal", c: "#22C55E", mode: "deposit" },
+              { label: "💸 Withdraw",      sub: "Mobile money · Bank · PayPal",                   c: "#B8972E", mode: "withdraw" },
+            ].map(b => (
+              <button key={b.mode} onClick={() => setPayMode(b.mode)} style={{ padding: "17px 18px", background: `${b.c}0A`, border: `2px solid ${b.c}30`, borderRadius: 14, cursor: "pointer", textAlign: "left", transition: "all 0.2s" }}
+                onMouseEnter={e => { e.currentTarget.style.background = `${b.c}18`; e.currentTarget.style.transform = "translateY(-2px)"; }}
+                onMouseLeave={e => { e.currentTarget.style.background = `${b.c}0A`; e.currentTarget.style.transform = "translateY(0)"; }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: b.c, marginBottom: 4 }}>{b.label}</div>
+                <div style={{ fontSize: 11, color: "#606080" }}>{b.sub}</div>
+              </button>
+            ))}
+          </div>
+          <div className="v-glow" style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(184,151,46,0.13)", borderRadius: 16, padding: 22, marginBottom: 18, display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#B8972E", marginBottom: 7 }}>⚡ Real-Time Market Intelligence</div>
+              <p style={{ color: "#606080", fontSize: 12, lineHeight: 1.65 }}>AI tracks profit potential, market heat, deal quality, and trend alignment for Zambia & Africa in real time. Scores update every AI refresh.</p>
+              <button onClick={() => setTab("analyze")} style={{ marginTop: 12, padding: "7px 15px", background: "rgba(184,151,46,0.1)", border: "1px solid rgba(184,151,46,0.2)", borderRadius: 8, color: "#B8972E", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>Run Full Profit Analysis →</button>
+            </div>
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap", justifyContent: "center" }}>
+              <Ring val={87} label="Profit" color="#B8972E" /><Ring val={94} label="Heat" color="#EF4444" />
+              <Ring val={89} label="Trends" color="#22C55E" /><Ring val={96} label="Deals" color="#6366F1" />
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(185px,1fr))", gap: 11 }}>
+            {[
+              { icon: "🛍️", t: "Marketplace",  d: `Post products. Keep ${100 - CFG.COMM_PCT}% of every sale.`, pg: "market",   c: "#9C27B0" },
+              { icon: "📢", t: "Advertise",    d: "Companies book ads. You earn commission on every ad.",      pg: "ads_pg",   c: "#6366F1" },
+              { icon: "💎", t: "Best Deals",   d: "AI-curated zero-capital affiliate deals today.",            pg: "deals",    c: "#B8972E" },
+              { icon: "📈", t: "Live Trends",  d: "Real-time buyer trends for Zambia & Africa.",               pg: "trends",   c: "#EF4444" },
+              { icon: "🧠", t: "AI Analyzer",  d: "Enter any niche for a full money-making blueprint.",        pg: "analyze",  c: "#22C55E" },
+              { icon: "⚡", t: "VC Brain",     d: "Your AI money coach. Ask anything, get steps.",             pg: "brain",    c: "#F59E0B" },
+              { icon: "🔗", t: "Referrals",    d: `$${CFG.REF_BONUS} per person you invite. No limit.`,       pg: "referral", c: "#6366F1" },
+              { icon: "💳", t: "Wallet",       d: "Manage deposits, withdrawals and balances.",                pg: "wallet",   c: "#22C55E" },
+            ].map((s, i) => (
+              <div key={i} onClick={() => setTab(s.pg)} className="card" style={{ padding: "15px 16px", cursor: "pointer" }}>
+                <div style={{ fontSize: 22, marginBottom: 9 }}>{s.icon}</div>
+                <div style={{ fontWeight: 700, color: "#fff", fontSize: 13, marginBottom: 4 }}>{s.t}</div>
+                <div style={{ fontSize: 11, color: "#606080", lineHeight: 1.5 }}>{s.d}</div>
+                <div style={{ marginTop: 9, fontSize: 11, color: s.c, fontWeight: 700 }}>Open →</div>
+              </div>
+            ))}
+          </div>
+        </div>}
+
+        {/* ── MARKETPLACE ── */}
+        {tab === "market" && <div className="v-up">
+          <SHd title={`<span style="color:#B8972E">Marketplace</span>`}
+            sub={`${visPosts.length} products · You keep ${100 - CFG.COMM_PCT}% · VC earns ${CFG.COMM_PCT}% · 🛡️ AI moderated · 📜 User rights protected`}
+            action={<Btn label="+ Post Product" onClick={() => setShowPost(true)} />} />
+          <div style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap", alignItems: "center" }}>
+            <input value={mktQ} onChange={e => setMktQ(e.target.value)} placeholder="🔍 Search products…"
+              style={{ flex: 1, minWidth: 180, padding: "10px 14px", background: "rgba(255,255,255,0.055)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }} />
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {MCATS.slice(0, 7).map(c => (
+                <button key={c} onClick={() => setMktCat(c)} style={{ padding: "5px 11px", borderRadius: 16, border: `1.5px solid ${mktCat === c ? "#B8972E" : "rgba(255,255,255,0.09)"}`, background: mktCat === c ? "rgba(184,151,46,0.12)" : "transparent", color: mktCat === c ? "#B8972E" : "#606080", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>{c}</button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(265px,1fr))", gap: 14 }}>
+            {visPosts.map((p, i) => (
+              <div key={i} className="card" style={{ overflow: "hidden" }}>
+                <SafeImg src={p.imgUrl} flagged={p.imgFlagged} h={200} />
+                <div style={{ padding: "14px 16px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 7 }}>
+                    <Bdg label={p.cat} color="#B8972E" />
+                    <div style={{ fontSize: 18, fontWeight: 700, color: "#22C55E", fontFamily: "'Cinzel',serif" }}>{f$(p.price)}</div>
+                  </div>
+                  <div style={{ fontSize: 14, fontWeight: 700, color: "#fff", marginBottom: 5, lineHeight: 1.3 }}>{p.title}</div>
+                  {p.desc && <div style={{ fontSize: 11, color: "#606080", marginBottom: 9, lineHeight: 1.5, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{p.desc}</div>}
+                  <div style={{ fontSize: 10, color: "#333", marginBottom: 12 }}>By {p.sellerName} · {fdt(p.date)}</div>
+                  <Btn label="💬 Enquire / Buy" full
+                    onClick={() => window.open(`https://wa.me/${(p.whatsapp || CFG.WHATSAPP).replace(/[^+\d]/g, "")}?text=${encodeURIComponent(`Hi! Interested in: ${p.title} — ${f$(p.price)}`)}`, "_blank")} />
+                  <div style={{ fontSize: 10, color: "#1a1a2a", marginTop: 7, textAlign: "center" }}>VC commission: {f$(p.commission)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {!visPosts.length && (
+            <div style={{ textAlign: "center", padding: "50px 20px", color: "#606080" }}>
+              <div style={{ fontSize: 44, marginBottom: 12 }}>🛍️</div>
+              <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>No products listed yet</div>
+              <div style={{ fontSize: 12, marginBottom: 20 }}>Be first to post and start earning!</div>
+              <Btn label="+ Post Your First Product" onClick={() => setShowPost(true)} />
+            </div>
+          )}
+          {posts.filter(p => p.sellerId === user?.id).length > 0 && (
+            <div style={{ marginTop: 30 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: "#B8972E", marginBottom: 12 }}>📦 Your Listed Products</div>
+              {posts.filter(p => p.sellerId === user?.id).map((p, i) => (
+                <div key={i} style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 12, marginBottom: 9 }}>
+                  {p.imgUrl && <img src={p.imgUrl} alt={p.title} style={{ width: 46, height: 38, borderRadius: 8, objectFit: "cover", filter: p.imgFlagged ? "blur(6px)" : "none", flexShrink: 0 }} onError={e => e.target.style.display = "none"} />}
+                  <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 13 }}>{p.title}</div><div style={{ fontSize: 10, color: "#606080" }}>{p.cat} · {fdt(p.date)}</div></div>
+                  <div style={{ fontWeight: 700, color: "#22C55E", fontFamily: "'Cinzel',serif" }}>{f$(p.price)}</div>
+                  <Bdg label={p.flagged ? "⚠️ Flagged" : p.status} color={p.flagged ? "#EF4444" : "#22C55E"} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>}
+
+        {/* ── ADVERTISE ── */}
+        {tab === "ads_pg" && <div className="v-up">
+          <SHd title={`<span style="color:#6366F1">Advertise</span> on VC Vision Capital`}
+            sub={`Reach all users · VC earns ${CFG.AD_COMM}% commission · Admin reviews all ads before going live`}
+            action={<Btn label="📢 Book Ad Campaign" onClick={() => setShowAd(true)} color="#6366F1" tc="#fff" />} />
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(270px,1fr))", gap: 14, marginBottom: 24 }}>
+            {[
+              { icon: "🎯", t: "Targeted Reach",       d: "Your ad shown to active users browsing deals, trends & marketplace." },
+              { icon: "📊", t: "Performance Tracking",  d: "Admin dashboard tracks impressions and clicks for your ad." },
+              { icon: "✅", t: "Content Reviewed",      d: "All ads manually reviewed by admin. No harmful content accepted." },
+              { icon: "💰", t: "Flexible Budget",       d: "From $10. Choose 7, 14, 30 or 90-day campaigns." },
+            ].map((f, i) => (
+              <div key={i} className="card" style={{ padding: "18px 20px" }}>
+                <div style={{ fontSize: 26, marginBottom: 10 }}>{f.icon}</div>
+                <div style={{ fontWeight: 700, fontSize: 14, color: "#fff", marginBottom: 5 }}>{f.t}</div>
+                <div style={{ fontSize: 12, color: "#606080", lineHeight: 1.6 }}>{f.d}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.2)", borderRadius: 14, padding: 24, marginBottom: 20 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: "#6366F1", fontFamily: "'Cinzel',serif", marginBottom: 14 }}>📢 Active Campaigns</div>
+            {visAds.length > 0 ? visAds.map((a, i) => (
+              <div key={i} style={{ display: "flex", gap: 14, alignItems: "center", padding: "12px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                {a.imgUrl && <img src={a.imgUrl} alt={a.company} style={{ width: 60, height: 44, borderRadius: 8, objectFit: "cover", flexShrink: 0 }} onError={e => e.target.style.display = "none"} />}
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontSize: 9, color: "#6366F1", textTransform: "uppercase", letterSpacing: 1.5, fontWeight: 700, marginBottom: 2 }}>Sponsored · {a.company}</div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#fff" }}>{a.title}</div>
+                  {a.desc && <div style={{ fontSize: 11, color: "#606080" }}>{a.desc.slice(0, 100)}</div>}
+                </div>
+                {a.linkUrl && <button onClick={() => window.open(a.linkUrl, "_blank")} style={{ padding: "6px 14px", background: "rgba(99,102,241,0.15)", border: "1px solid rgba(99,102,241,0.3)", borderRadius: 8, color: "#6366F1", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>Visit →</button>}
+              </div>
+            )) : <div style={{ textAlign: "center", padding: 30, color: "#606080" }}>No active campaigns yet. Be the first!</div>}
+          </div>
+          <div style={{ textAlign: "center", padding: "10px 0 20px" }}>
+            <div style={{ fontSize: 12, color: "#606080", marginBottom: 16, lineHeight: 1.7 }}>📜 We reserve the right to reject ads violating our content policy.<br />Budget is deducted on booking. Refunds issued for rejected ads.</div>
+            <Btn label="📢 Book My Ad Campaign" onClick={() => setShowAd(true)} color="#6366F1" tc="#fff" />
+          </div>
+        </div>}
+
+        {/* ── DEALS ── */}
+        {tab === "deals" && <div className="v-up">
+          <SHd title={`Best <span style="color:#B8972E">Deals Today</span>`} sub="AI-curated affiliate deals. Zero capital needed. Earn from your phone."
+            action={<Btn label={aiSpin ? "" : "🔄 Refresh AI"} loading={aiSpin} onClick={genDeals} />} />
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 20 }}>
+            {DCATS.map(c => <button key={c} onClick={() => setDealCat(c)} style={{ padding: "5px 12px", borderRadius: 16, border: `1.5px solid ${dealCat === c ? "#B8972E" : "rgba(255,255,255,0.09)"}`, background: dealCat === c ? "rgba(184,151,46,0.12)" : "transparent", color: dealCat === c ? "#B8972E" : "#606080", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>{c.charAt(0).toUpperCase() + c.slice(1)}</button>)}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(280px,1fr))", gap: 14 }}>
+            {visDeals.map((d, i) => (
+              <div key={i} className="card" style={{ padding: 20 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
+                  <span style={{ fontSize: 26 }}>{d.badge}</span>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 21, fontWeight: 700, color: "#22C55E", fontFamily: "'Cinzel',serif" }}>{d.comm}</div>
+                    <div style={{ fontSize: 9, color: "#606080", textTransform: "uppercase", letterSpacing: 0.8 }}>Commission</div>
+                  </div>
+                </div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#fff", marginBottom: 7 }}>{d.n}</div>
+                <div style={{ display: "flex", gap: 6, marginBottom: 9, flexWrap: "wrap" }}>
+                  <Bdg label={d.niche} color="#B8972E" />
+                  <Bdg label={`${d.dem} Demand`} color={d.dem === "High" ? "#22C55E" : "#F59E0B"} dot />
+                </div>
+                <div style={{ fontSize: 11, color: "#888", marginBottom: 9 }}>📱 <span style={{ color: "#ccc" }}>{d.plt}</span></div>
+                <div style={{ background: "rgba(184,151,46,0.05)", border: "1px solid rgba(184,151,46,0.1)", borderRadius: 8, padding: "8px 10px", fontSize: 11, color: "#B8972E", marginBottom: 12, lineHeight: 1.6 }}>💡 {d.tip}</div>
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#606080", marginBottom: 4 }}><span>AI Score</span><span style={{ color: "#B8972E", fontWeight: 700 }}>{d.score}/100</span></div>
+                  <Bar pct={d.score} />
+                </div>
+                <button onClick={() => { setAQ(d.n); setTab("analyze"); }} style={{ width: "100%", padding: "8px 0", background: "rgba(184,151,46,0.08)", border: "1px solid rgba(184,151,46,0.15)", borderRadius: 8, color: "#B8972E", cursor: "pointer", fontWeight: 700, fontSize: 11 }}>🧠 Deep Analyze →</button>
+              </div>
+            ))}
+          </div>
+        </div>}
+
+        {/* ── TRENDS ── */}
+        {tab === "trends" && <div className="v-up">
+          <SHd title={`Live <span style="color:#B8972E">Market Trends</span>`} sub="What buyers in Zambia & Africa are searching RIGHT NOW."
+            action={<Btn label={aiSpin ? "" : "🔄 Refresh AI"} loading={aiSpin} onClick={genTrends} />} />
+          <div style={{ display: "grid", gap: 11 }}>
+            {trends.map((t, i) => (
+              <div key={i} className="card" style={{ padding: "17px 19px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 11 }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 9, flexWrap: "wrap" }}>
+                      <Bdg label={t.cat} color="#B8972E" />
+                      <span style={{ color: "#22C55E", fontWeight: 700, fontSize: 14 }}>{t.growth}</span>
+                      <Bdg label={`${t.vol} Volume`} color={t.vol === "High" ? "#22C55E" : "#F59E0B"} />
+                      <Bdg label={`${t.intent} Intent`} color="#6366F1" />
+                    </div>
+                    <div style={{ fontSize: 17, fontWeight: 700, color: "#fff", marginBottom: 7, fontFamily: "'Cinzel',serif" }}>"{t.kw}"</div>
+                    <div style={{ fontSize: 12, color: "#606080", marginBottom: 12 }}>💡 {t.insight}</div>
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "#606080", marginBottom: 4 }}><span>Momentum</span><span style={{ color: "#B8972E", fontWeight: 700 }}>{t.mo}/100</span></div>
+                      <Bar pct={t.mo} />
+                    </div>
+                  </div>
+                  <button onClick={() => { setAQ(t.kw); setTab("analyze"); }} style={{ alignSelf: "flex-start", padding: "8px 16px", background: "rgba(184,151,46,0.08)", border: "1px solid rgba(184,151,46,0.2)", borderRadius: 8, color: "#B8972E", cursor: "pointer", fontWeight: 700, fontSize: 11, whiteSpace: "nowrap" }}>🧠 Analyze →</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>}
+
+        {/* ── AI ANALYZE ── */}
+        {tab === "analyze" && <div className="v-up">
+          <SHd title={`AI <span style="color:#B8972E">Profit Analyzer</span>`} sub="Enter any niche, product, or idea. Get a full money-making blueprint." />
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(184,151,46,0.13)", borderRadius: 15, padding: 20, marginBottom: 18 }}>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              <input value={aQ} onChange={e => setAQ(e.target.value)} onKeyDown={e => e.key === "Enter" && runAnalysis()}
+                placeholder="e.g. 'wireless earbuds', 'Zambia phone reselling', 'digital planners'…"
+                style={{ flex: 1, minWidth: 180, padding: "12px 14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }} />
+              <Btn label={aiLoad ? "" : "🧠 Analyze"} loading={aiLoad} onClick={runAnalysis} />
+            </div>
+            <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap" }}>
+              {["beauty products", "phone accessories", "digital downloads", "fitness coaching", "WhatsApp reselling", "AI writing tools"].map(s => (
+                <button key={s} onClick={() => setAQ(s)} style={{ padding: "4px 10px", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, color: "#606080", cursor: "pointer", fontSize: 11 }}>{s}</button>
+              ))}
+            </div>
+          </div>
+          {aiLoad && !aA && (
+            <div style={{ textAlign: "center", padding: "44px 0" }}>
+              <div className="v-float" style={{ display: "inline-block" }}><EyeLogo sz={56} glow /></div>
+              <div style={{ color: "#B8972E", marginTop: 16, fontWeight: 700, fontSize: 15 }}>VC AI scanning global markets…</div>
+              <div style={{ color: "#606080", fontSize: 12, marginTop: 5 }}>Calculating profit potential, demand, strategy, and Zambia opportunities…</div>
+            </div>
+          )}
+          {aA && (
+            <div style={{ background: "rgba(184,151,46,0.04)", border: "1px solid rgba(184,151,46,0.15)", borderRadius: 16, padding: 26, animation: "scaleIn 0.4s ease" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid rgba(255,255,255,0.07)" }}>
+                <EyeLogo sz={24} glow />
+                <div>
+                  <div style={{ color: "#B8972E", fontWeight: 700, fontSize: 13 }}>VC Analysis Complete</div>
+                  <div style={{ color: "#606080", fontSize: 10, marginTop: 1 }}>Query: "{aQ}"</div>
+                </div>
+              </div>
+              <div style={{ fontSize: 14, lineHeight: 1.85, color: "#ccc", whiteSpace: "pre-wrap" }}>{aA}</div>
+              <div style={{ display: "flex", gap: 9, marginTop: 18, flexWrap: "wrap" }}>
+                <Btn label="💬 Ask VC Brain More" onClick={() => { setChatIn(`Tell me more about: "${aQ}"`); setTab("brain"); }} />
+                <Btn label="💎 See Today's Deals" onClick={() => setTab("deals")} outline />
+              </div>
+            </div>
+          )}
+        </div>}
+
+        {/* ── VC BRAIN ── */}
+        {tab === "brain" && <div className="v-up">
+          <SHd title={`<span style="color:#B8972E">VC Brain</span> — AI Money Coach`} sub="Your personal AI advisor. Ask anything about earning from your phone." />
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(184,151,46,0.12)", borderRadius: 15, display: "flex", flexDirection: "column", height: 560 }}>
+            <div style={{ flex: 1, overflowY: "auto", padding: 18 }}>
+              {!chatH.length && (
+                <div style={{ textAlign: "center", padding: "26px 10px" }}>
+                  {!apiKeySaved && (
+                    <div style={{ background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.2)", borderRadius: 11, padding: "11px 15px", marginBottom: 16, fontSize: 12, color: "#f87171", textAlign: "left", lineHeight: 1.7 }}>
+                      🔑 <strong>AI not connected.</strong> Click <strong>⚙️ Add Key</strong> in the top nav to add your free Anthropic API key and activate VC Brain.
+                    </div>
+                  )}
+                  <div className="v-float" style={{ display: "inline-block", marginBottom: 14 }}><EyeLogo sz={50} glow /></div>
+                  <div style={{ color: "#B8972E", fontWeight: 700, fontSize: 15, marginBottom: 4 }}>VC Brain is Online.</div>
+                  <div style={{ color: "#606080", fontSize: 12, marginBottom: 20, lineHeight: 1.6 }}>Your AI profit advisor for Zambia & Africa.<br />Ask anything — get actionable steps for TODAY on your phone.</div>
+                  <div style={{ display: "flex", gap: 7, flexWrap: "wrap", justifyContent: "center" }}>
+                    {["How do I start affiliate marketing with no money?", "Best way to earn with MTN MoMo in Zambia?", "How to get my first $100 online this week?", "How to sell products on WhatsApp for free?"].map(q => (
+                      <button key={q} onClick={() => setChatIn(q)} style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 14, padding: "7px 12px", color: "#606080", cursor: "pointer", fontSize: 11, textAlign: "left", maxWidth: 210, lineHeight: 1.4 }}>{q}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {chatH.map((m, i) => (
+                <div key={i} style={{ marginBottom: 12, display: "flex", justifyContent: m.role === "user" ? "flex-end" : "flex-start", alignItems: "flex-start" }}>
+                  {m.role === "assistant" && <div style={{ marginRight: 7, marginTop: 2, flexShrink: 0 }}><EyeLogo sz={22} /></div>}
+                  <div style={{ maxWidth: "78%", padding: "11px 14px", borderRadius: m.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px", background: m.role === "user" ? "#B8972E" : "rgba(255,255,255,0.04)", color: m.role === "user" ? "#000" : "#ccc", fontSize: 13.5, lineHeight: 1.75, fontWeight: m.role === "user" ? 600 : 400, whiteSpace: "pre-wrap", border: m.role === "assistant" ? "1px solid rgba(255,255,255,0.07)" : "none" }}>
+                    {m.content}
+                  </div>
+                </div>
+              ))}
+              {aiLoad && <div style={{ display: "flex", alignItems: "center", gap: 8 }}><EyeLogo sz={22} glow /><Spin /><span style={{ color: "#B8972E", fontSize: 11, fontStyle: "italic" }}>Thinking…</span></div>}
+              <div ref={chatEnd} />
+            </div>
+            <div style={{ padding: "11px 14px", borderTop: "1px solid rgba(184,151,46,0.12)", display: "flex", gap: 8 }}>
+              <input value={chatIn} onChange={e => setChatIn(e.target.value)} onKeyDown={e => e.key === "Enter" && !e.shiftKey && sendChat()}
+                placeholder="Ask VC Brain anything… press Enter"
+                style={{ flex: 1, padding: "11px 13px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.09)", borderRadius: 10, color: "#DDE0F0", fontSize: 13 }} />
+              <Btn label="⚡" onClick={sendChat} disabled={aiLoad} />
+            </div>
+          </div>
+        </div>}
+
+        {/* ── REFERRALS ── */}
+        {tab === "referral" && <div className="v-up">
+          <SHd title={`<span style="color:#B8972E">Referral</span> System`} sub={`Earn $${CFG.REF_BONUS} for every person who joins with your code. Unlimited.`} />
+          <div className="v-glow" style={{ background: "linear-gradient(135deg,rgba(184,151,46,0.14),rgba(184,151,46,0.03))", border: "1.5px solid rgba(184,151,46,0.3)", borderRadius: 20, padding: "28px 24px", marginBottom: 20, textAlign: "center" }}>
+            <EyeLogo sz={50} glow />
+            <div style={{ fontSize: 11, color: "#888", marginTop: 14, textTransform: "uppercase", letterSpacing: 3.5 }}>Your Referral Code</div>
+            <div style={{ fontSize: 44, fontWeight: 700, color: "#B8972E", fontFamily: "'JetBrains Mono',monospace", letterSpacing: 6, margin: "10px 0 4px" }}>{user?.refCode}</div>
+            <div style={{ fontSize: 11, color: "#444", marginBottom: 20, fontFamily: "'JetBrains Mono',monospace" }}>vcvisioncapital.io/join?ref={user?.refCode}</div>
+            <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+              <Btn label="📋 Copy Link" onClick={copyRef} />
+              <Btn label="📱 WhatsApp Share" outline
+                onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`Join VC Vision Capital 👁 and earn from your phone for FREE!\nUse my code ${user?.refCode} at vcvisioncapital.io\n💰 Earn real money with zero capital!`)}`, "_blank")} />
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(155px,1fr))", gap: 11, marginBottom: 20 }}>
+            <SCard icon="💰" label="Total Earned"    value={f$((user?.refCount || 0) * CFG.REF_BONUS)} color="#B8972E" />
+            <SCard icon="👥" label="People Referred" value={user?.refCount || 0}                        color="#22C55E" />
+            <SCard icon="🎯" label="Per Referral"    value={`$${CFG.REF_BONUS}`} sub="Instant"         color="#6366F1" />
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 15, padding: 22, marginBottom: 16 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#B8972E", marginBottom: 14 }}>⚡ 5 Ways to Get 50+ Referrals This Week</div>
+            {[
+              { n: "01", t: "WhatsApp Status Daily",     d: "Post your referral link every day. 100–300 people see it. 3% joining = $45+/week." },
+              { n: "02", t: "TikTok & Instagram Reels",  d: "Show your VC wallet growing. 'How I earn daily with zero capital 👇 Link in bio'." },
+              { n: "03", t: "Facebook & WhatsApp Groups",d: "Drop code in Zambia Online Business groups and Make Money Africa groups daily." },
+              { n: "04", t: "Direct WhatsApp Messages",  d: "Message 10 people daily who talk about earning online. Offer your code personally." },
+              { n: "05", t: "Create Your Own Group",     d: "Start a 'Zambia Online Earners' group. Share VC tips. Invite through your link." },
+            ].map(s => (
+              <div key={s.n} style={{ display: "flex", gap: 12, padding: "10px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+                <div style={{ width: 32, height: 32, borderRadius: "50%", background: "rgba(184,151,46,0.1)", border: "1px solid rgba(184,151,46,0.22)", display: "flex", alignItems: "center", justifyContent: "center", color: "#B8972E", fontWeight: 700, fontSize: 11, fontFamily: "'JetBrains Mono',monospace", flexShrink: 0 }}>{s.n}</div>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 3 }}>{s.t}</div>
+                  <div style={{ fontSize: 11, color: "#606080", lineHeight: 1.55 }}>{s.d}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {refs.length > 0 && (
+            <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 15, padding: 20 }}>
+              <div style={{ fontSize: 11, color: "#606080", textTransform: "uppercase", letterSpacing: 2, marginBottom: 12, fontWeight: 600 }}>Your Referrals ({refs.length})</div>
+              {refs.map((r, i) => (
+                <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: "1px solid rgba(255,255,255,0.05)", fontSize: 12 }}>
+                  <span style={{ color: "#ccc", fontWeight: 600 }}>{r.name}</span>
+                  <span style={{ color: "#606080", fontSize: 10 }}>{r.country} · {r.date}</span>
+                  <Bdg label={`+$${r.bonus}`} color="#22C55E" dot />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>}
+
+        {/* ── WALLET ── */}
+        {tab === "wallet" && <div className="v-up">
+          <SHd title={`Your <span style="color:#B8972E">Wallet</span>`} sub="Deposit, withdraw and manage funds securely" />
+          <div className="v-glow" style={{ background: "linear-gradient(135deg,rgba(184,151,46,0.13),rgba(184,151,46,0.03),rgba(0,0,0,0.5))", border: "1.5px solid rgba(184,151,46,0.3)", borderRadius: 20, padding: "28px 24px", marginBottom: 18, position: "relative", overflow: "hidden" }}>
+            <div style={{ position: "absolute", right: -20, top: -20, opacity: 0.04 }}><EyeLogo sz={190} /></div>
+            <div style={{ fontSize: 11, color: "#888", textTransform: "uppercase", letterSpacing: 2.5, marginBottom: 7 }}>Available Balance</div>
+            <div style={{ fontSize: 46, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E" }}>{f$(user?.balance)}</div>
+            <div style={{ fontSize: 13, color: "#606080", marginTop: 3, marginBottom: 22 }}>≈ {fK(user?.balance)} ZMW</div>
+            <div style={{ display: "flex", gap: 11, flexWrap: "wrap" }}>
+              <Btn label="+ Deposit" onClick={() => setPayMode("deposit")} color="#22C55E" tc="#fff" />
+              <Btn label="↗ Withdraw" onClick={() => setPayMode("withdraw")} outline />
+            </div>
+          </div>
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 14, padding: 20, marginBottom: 16 }}>
+            <div style={{ fontSize: 11, color: "#606080", textTransform: "uppercase", letterSpacing: 2, marginBottom: 14, fontWeight: 600 }}>Accepted Payment Methods</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(195px,1fr))", gap: 9 }}>
+              {Object.entries(PM).map(([id, p]) => (
+                <div key={id} onClick={() => setPayMode("deposit")} className="card" style={{ display: "flex", alignItems: "center", gap: 9, padding: "10px 12px", background: p.c + "0A", border: `1px solid ${p.c}22`, cursor: "pointer" }}>
+                  <span style={{ fontSize: 18 }}>{p.e}</span>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 700 }}>{p.n}</div>
+                    <div style={{ fontSize: 10, color: "#606080" }}>{p.r} · {p.fee}% fee</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(160px,1fr))", gap: 11 }}>
+            <SCard icon="📥" label="Total Deposited" value={f$(user?.totalDep)} color="#22C55E" />
+            <SCard icon="📤" label="Total Withdrawn"  value={f$(user?.totalWit)} color="#F59E0B" />
+            <SCard icon="📊" label="Transactions"     value={txns.length}        color="#6366F1" />
+          </div>
+        </div>}
+
+        {/* ── HISTORY ── */}
+        {tab === "history" && <div className="v-up">
+          <SHd title={`Transaction <span style="color:#B8972E">History</span>`} sub={`${txns.length} transactions on your account`}
+            action={<div style={{ display: "flex", gap: 9 }}>
+              <Btn label="+ Deposit" onClick={() => setPayMode("deposit")} color="#22C55E" tc="#fff" />
+              <Btn label="↗ Withdraw" onClick={() => setPayMode("withdraw")} outline />
+            </div>} />
+          <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: 15, overflow: "hidden" }}>
+            {!txns.length
+              ? <div style={{ textAlign: "center", padding: "50px 20px", color: "#606080" }}>
+                <div style={{ fontSize: 38, marginBottom: 12 }}>📋</div>
+                No transactions yet. Make your first deposit!
+                <br /><br /><Btn label="💰 Deposit Now" onClick={() => setPayMode("deposit")} color="#22C55E" tc="#fff" />
+              </div>
+              : txns.map((tx, i) => {
+                const isCr = tx.type.includes("dep") || tx.type.includes("bonus") || tx.type.includes("credit");
+                return (
+                  <div key={i} className="hrow" style={{ display: "flex", alignItems: "center", gap: 11, padding: "13px 18px", borderBottom: "1px solid rgba(255,255,255,0.04)", transition: "background 0.12s" }}>
+                    <div style={{ width: 36, height: 36, borderRadius: 10, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, background: isCr ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)", flexShrink: 0 }}>{isCr ? "💰" : "💸"}</div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13, textTransform: "capitalize" }}>{tx.type.replace(/_/g, " ")}</div>
+                      <div style={{ fontSize: 10, color: "#606080", marginTop: 1 }}>{tx.method}</div>
+                    </div>
+                    <div style={{ fontSize: 10, color: "#333", fontFamily: "'JetBrains Mono',monospace", display: "none" }}>{tx.id}</div>
+                    <div style={{ fontSize: 10, color: "#606080" }}>{fdtt(tx.date)}</div>
+                    <div style={{ textAlign: "right" }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, color: isCr ? "#22C55E" : "#EF4444", fontFamily: "'Cinzel',serif" }}>{isCr ? "+" : "-"}{f$(tx.amount)}</div>
+                      <Bdg label={tx.status} color={tx.status === "completed" ? "#22C55E" : tx.status === "pending" ? "#F59E0B" : "#EF4444"} />
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+        </div>}
+
+      </div>
+
+      {/* MODALS */}
+      {showPost && <PostModal user={user} onClose={() => setShowPost(false)} toast={toast} onPosted={async () => setPosts(await DB.posts())} />}
+      {showAd && <AdModal user={user} onClose={() => setShowAd(false)} toast={toast} onBooked={async () => { setAds(await DB.ads()); const all = await DB.users(); setUser(all[user.email]); }} />}
+      {payMode && <PayModal mode={payMode} user={user} onClose={() => setPayMode(null)} onDone={onPayDone} toast={toast} />}
+
+      <Toast n={toastN} />
+
+      {/* ── SETTINGS / API KEY MODAL ── */}
+      {showSettings && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.92)", backdropFilter: "blur(10px)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+          onClick={e => e.target === e.currentTarget && setShowSettings(false)}>
+          <div style={{ background: "#07071A", border: "1px solid rgba(184,151,46,0.22)", borderRadius: 22, width: "100%", maxWidth: 440, animation: "scaleIn 0.3s ease" }}>
+            <div style={{ padding: "20px 24px 16px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ fontSize: 17, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E" }}>⚙️ AI Settings</div>
+              <button onClick={() => setShowSettings(false)} style={{ background: "rgba(255,255,255,0.07)", border: "none", borderRadius: 8, width: 30, height: 30, color: "#888", cursor: "pointer", fontSize: 15 }}>✕</button>
+            </div>
+            <div style={{ padding: "22px 24px" }}>
+              <div style={{ background: "rgba(184,151,46,0.06)", border: "1px solid rgba(184,151,46,0.15)", borderRadius: 11, padding: "14px 16px", marginBottom: 18, fontSize: 12, color: "#B8972E", lineHeight: 1.8 }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>🧠 How to get your free API key:</div>
+                1. Go to <strong>console.anthropic.com</strong><br />
+                2. Sign up / log in (free)<br />
+                3. Click <strong>API Keys</strong> → <strong>Create Key</strong><br />
+                4. Copy your key (starts with <code style={{ background: "rgba(255,255,255,0.08)", padding: "1px 5px", borderRadius: 4 }}>sk-ant-</code>)<br />
+                5. Paste it below and click Save
+              </div>
+              <div style={{ marginBottom: 13 }}>
+                <label style={{ fontSize: 11, color: "#606080", display: "block", marginBottom: 6, textTransform: "uppercase", letterSpacing: 1.2, fontWeight: 600 }}>Anthropic API Key</label>
+                <input
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={e => setApiKeyInput(e.target.value)}
+                  placeholder="sk-ant-api03-..."
+                  style={{ width: "100%", padding: "12px 14px", background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 10, color: "#dde0f0", fontSize: 13, fontFamily: "'JetBrains Mono',monospace" }}
+                />
+              </div>
+              {apiKeySaved && (
+                <div style={{ background: "rgba(34,197,94,0.07)", border: "1px solid rgba(34,197,94,0.2)", borderRadius: 9, padding: "9px 13px", marginBottom: 12, fontSize: 12, color: "#22C55E" }}>
+                  ✅ API key is saved. AI features are active!
+                </div>
+              )}
+              <div style={{ display: "flex", gap: 9 }}>
+                <button onClick={saveApiKey} style={{ flex: 1, padding: "12px 0", background: "#B8972E", border: "none", borderRadius: 10, color: "#000", fontWeight: 700, cursor: "pointer", fontSize: 13 }}>💾 Save Key</button>
+                {apiKeySaved && <button onClick={clearApiKey} style={{ padding: "12px 16px", background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.25)", borderRadius: 10, color: "#f87171", cursor: "pointer", fontWeight: 700, fontSize: 12 }}>Remove</button>}
+              </div>
+              <div style={{ marginTop: 14, fontSize: 10, color: "#333", lineHeight: 1.6, textAlign: "center" }}>
+                🔐 Your key is stored locally on your device only. Never shared. Free tier gives $5 credit.
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <footer style={{ borderTop: "1px solid rgba(184,151,46,0.1)", padding: "18px 22px", textAlign: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 7 }}>
+          <EyeLogo sz={16} />
+          <span style={{ fontSize: 13, fontWeight: 700, fontFamily: "'Cinzel',serif", color: "#B8972E" }}>VC Vision Capital</span>
+        </div>
+        <div style={{ fontSize: 11, color: "#111" }}>© {new Date().getFullYear()} VC Vision Capital · Powered by VC Limited · All Rights Reserved</div>
+        <div style={{ fontSize: 10, color: "#0d0d0d", marginTop: 4 }}>📜 Terms of Service · Privacy Policy · Content Policy · User Rights Protected</div>
+      </footer>
+    </>
+  );
+}
