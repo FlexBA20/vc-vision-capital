@@ -20,9 +20,9 @@ import { useState, useEffect, useRef } from "react";
 
 /* ─────────────── OWNER CONFIG ─────────────── */
 const CFG = {
-  ADMIN_KEY:  "VC#VISION2025!OWNER",
-  ADMIN_PASS: "VCAdmin@Vision2025",
-  WHATSAPP:   "+260XXXXXXXXX",
+  ADMIN_KEY:  "flex@vc",
+  ADMIN_PASS: "2004simfukwe2026@",
+  WHATSAPP:   "+260779972665",
   COMM_PCT:   12,
   AD_COMM:    20,
   REF_BONUS:  5,
